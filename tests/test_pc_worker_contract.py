@@ -4,6 +4,7 @@ import json
 import os
 import socket
 import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from email import message_from_bytes
 from pathlib import Path
@@ -182,6 +183,9 @@ def test_invalid_download_request_returns_400(worker, body):
     [
         ("http://localhost./media", ()),
         ("http://127.0.0.1/media", ()),
+        ("http://2130706433/", ("127.0.0.1",)),
+        ("http://0177.0.0.1/", ("127.0.0.1",)),
+        ("http://0x7f.1/", ("127.0.0.1",)),
         ("http://10.0.0.1/media", ()),
         ("http://192.168.0.1/media", ()),
         ("http://169.254.169.254/media", ()),
@@ -190,9 +194,11 @@ def test_invalid_download_request_returns_400(worker, body):
         ("http://240.0.0.1/media", ()),
         ("http://[::1]/media", ()),
         ("http://[::ffff:127.0.0.1]/media", ()),
+        ("http://[::ffff:169.254.169.254]/", ()),
         ("http://[2002:7f00:1::]/media", ()),
         ("http://[ff02::1]/media", ()),
         ("http://[fe80::1]/media", ()),
+        ("http://[fc00::1]/", ()),
         ("https://private.example.test/media", ("192.168.1.2",)),
         ("https://mixed.example.test/media", ("8.8.8.8", "::ffff:10.0.0.1")),
         ("https://unresolved.example.test/media", ()),
@@ -219,11 +225,55 @@ def test_public_dns_allows_extract_and_checks_all_address_families(worker, monke
     monkeypatch.setattr(worker.socket, "getaddrinfo", resolve)
     def run(cmd, **kwargs):
         assert cmd[-1] == url
+        assert cmd[:3] == [sys.executable, worker.WORKER_SCRIPT, "--yt-dlp"]
+        assert cmd[cmd.index("--proxy") + 1] == ""
         return subprocess.CompletedProcess(cmd, 0, stdout="{}")
 
     monkeypatch.setattr(worker.subprocess, "run", run)
     status, _, body = request(worker, "POST", "/extract", json.dumps({"url": url}).encode(), {"X-Worker-Key": KEY})
     assert status == 200 and json.loads(body)["ok"] is True
+
+
+def test_downloader_guard_checks_redirect_and_rebinding_connections(worker, monkeypatch):
+    hooks, connected = [], []
+    dns = {"public.example.test": "8.8.8.8", "redirect.example.test": "169.254.169.254"}
+
+    class FakeSocket:
+        family = socket.AF_INET
+
+        def __init__(self, *args):
+            pass
+
+        def connect(self, address):
+            for hook in hooks:
+                hook("socket.connect", (self, address))
+            connected.append(address)
+
+    def run_module(name, *, run_name, alter_sys):
+        assert (name, run_name, alter_sys) == ("yt_dlp", "__main__", True)
+        assert worker.sys.argv == ["yt-dlp", VIDEO_URL]
+        assert worker.sys.modules["curl_cffi"] is None
+        socket.create_connection(("public.example.test", 443))
+        with pytest.raises(OSError, match="non-public downloader DNS result"):
+            socket.create_connection(("redirect.example.test", 443))
+        dns["public.example.test"] = "127.0.0.1"
+        with pytest.raises(OSError, match="non-public downloader DNS result"):
+            socket.create_connection(("public.example.test", 443))
+        with pytest.raises(OSError, match="non-public or unresolved downloader connection"):
+            FakeSocket().connect(("169.254.169.254", 443))
+
+    def resolve(host, port, *args, **kwargs):
+        [(family, kind, protocol, name, address)] = resolved_addresses(dns[host])
+        return [(family, kind, protocol, name, (address[0], port))]
+
+    monkeypatch.setattr(worker.socket, "getaddrinfo", resolve)
+    monkeypatch.setattr(worker.socket, "socket", FakeSocket)
+    monkeypatch.setattr(worker.sys, "addaudithook", hooks.append)
+    monkeypatch.setattr(worker.sys, "argv", ["worker.py", "--yt-dlp", VIDEO_URL])
+    monkeypatch.setitem(worker.sys.modules, "curl_cffi", None)
+    monkeypatch.setattr(worker.runpy, "run_module", run_module)
+    worker._guarded_ytdlp_cli()
+    assert connected == [("8.8.8.8", 443)]
 
 
 @pytest.mark.parametrize(("failure", "code", "event"), [("exit", 502, "download_failed"), ("empty", 502, "download_failed"), ("timeout", 504, "download_timeout")])

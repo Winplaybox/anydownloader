@@ -16,6 +16,7 @@ import ipaddress
 import json
 import os
 import re
+import runpy
 import secrets
 import shutil
 import socket
@@ -28,7 +29,8 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+WORKER_SCRIPT = os.path.abspath(__file__)
+HERE = os.path.dirname(WORKER_SCRIPT)
 
 
 def _load_env(path: str) -> None:
@@ -126,6 +128,10 @@ def _is_public_ip(address) -> bool:
     )
 
 
+def _public_dns_answers(answers) -> bool:
+    return bool(answers) and all(_is_public_ip(ipaddress.ip_address(answer[4][0])) for answer in answers)
+
+
 def _is_public_source_url(url: str) -> bool:
     if not url or "\\" in url or any(ord(char) < 33 or ord(char) == 127 for char in url):
         return False
@@ -144,17 +150,51 @@ def _is_public_source_url(url: str) -> bool:
         try:
             literal = ipaddress.ip_address(host)
         except ValueError:
-            addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-            return bool(addresses) and all(_is_public_ip(ipaddress.ip_address(record[4][0])) for record in addresses)
+            return _public_dns_answers(socket.getaddrinfo(host, port, type=socket.SOCK_STREAM))
         return _is_public_ip(literal)
     except (OSError, ValueError):
         return False
 
 
+def _guarded_ytdlp_cli() -> None:
+    resolve = socket.getaddrinfo
+
+    def public_getaddrinfo(*args, **kwargs):
+        answers = resolve(*args, **kwargs)
+        if not _public_dns_answers(answers):
+            raise OSError("non-public downloader DNS result")
+        return answers
+
+    def check_connection(event, args):
+        if event != "socket.connect" or args[0].family not in (socket.AF_INET, socket.AF_INET6):
+            return
+        try:
+            allowed = _is_public_ip(ipaddress.ip_address(args[1][0]))
+        except (ValueError, TypeError):
+            allowed = False
+        if not allowed:
+            raise OSError("non-public or unresolved downloader connection")
+
+    socket.getaddrinfo = public_getaddrinfo
+    sys.addaudithook(check_connection)
+    sys.modules["curl_cffi"] = None
+    sys.argv = ["yt-dlp", *sys.argv[2:]]
+    runpy.run_module("yt_dlp", run_name="__main__", alter_sys=True)
+
+
+def _ytdlp_command() -> list[str]:
+    return [
+        sys.executable, WORKER_SCRIPT, "--yt-dlp",
+        "--ignore-config", "--no-plugin-dirs", "--proxy", "", "--downloader", "native",
+        "--downloader-args", "ffmpeg_i:-protocol_whitelist file,pipe",
+        "--postprocessor-args", "ffmpeg_i:-protocol_whitelist file,pipe",
+    ]
+
+
 def extract_media_info(url: str) -> dict:
     """Extract metadata, formats, audios, and thumbnails using local yt-dlp."""
     cmd = [
-        sys.executable, "-m", "yt_dlp",
+        *_ytdlp_command(),
         "--skip-download", "--no-playlist", "--no-progress",
         "--remote-components", "ejs:github",
         "-J",
@@ -167,9 +207,6 @@ def extract_media_info(url: str) -> dict:
         cmd += ["--ffmpeg-location", ff]
     if COOKIES_FILE and os.path.isfile(COOKIES_FILE):
         cmd += ["--cookies", COOKIES_FILE]
-    px = os.environ.get("YTDLP_PROXY", "").strip() or os.environ.get("HTTP_PROXY", "").strip()
-    if px:
-        cmd += ["--proxy", px]
     cmd.append(url)
 
     log(f"extracting {url}")
@@ -373,7 +410,7 @@ def download(url: str, kind: str = "video", height: int = 1080, quality: str = "
         is_audio = kind == "audio"
         if is_audio:
             cmd = [
-                sys.executable, "-m", "yt_dlp",
+                *_ytdlp_command(),
                 "--no-playlist", "--no-progress", "--quiet", "--restrict-filenames",
                 "--remote-components", "ejs:github",
                 "-x", "--audio-format", "mp3", "--audio-quality", str(quality),
@@ -386,7 +423,7 @@ def download(url: str, kind: str = "video", height: int = 1080, quality: str = "
                 f"bv*[height<={height}]+ba/b[height<={height}]/b"
             )
             cmd = [
-                sys.executable, "-m", "yt_dlp",
+                *_ytdlp_command(),
                 "--no-playlist", "--no-progress", "--quiet", "--restrict-filenames",
                 "--remote-components", "ejs:github",
                 "-f", fmt, "--merge-output-format", "mp4",
@@ -402,9 +439,6 @@ def download(url: str, kind: str = "video", height: int = 1080, quality: str = "
             cmd += ["--ffmpeg-location", ff]
         if COOKIES_FILE and os.path.isfile(COOKIES_FILE):
             cmd += ["--cookies", COOKIES_FILE]
-        px = os.environ.get("YTDLP_PROXY", "").strip() or os.environ.get("HTTP_PROXY", "").strip()
-        if px:
-            cmd += ["--proxy", px]
         cmd.append(url)
 
         proc = subprocess.run(
@@ -625,4 +659,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["--yt-dlp"]:
+        _guarded_ytdlp_cli()
+    else:
+        main()
