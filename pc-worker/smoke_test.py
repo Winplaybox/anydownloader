@@ -5,6 +5,8 @@ import http.client
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -107,6 +109,22 @@ def check_ssrf(download_url, payload, key, timeout):
         print(f"PASS /download rejects {label} source: 400")
 
 
+def check_js_runtime():
+    for runtime in ("deno", "node"):
+        executable = shutil.which(runtime)
+        if executable:
+            try:
+                subprocess.run(
+                    [executable, "--version"], check=True, timeout=5,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+            except (OSError, subprocess.SubprocessError):
+                continue
+            print(f"PASS {runtime} runs on PATH")
+            return
+    raise CheckFailed("no working Deno or Node on PATH; run under the worker service's user and PATH")
+
+
 def smoke(base_url, media_url, key, height, timeout, busy, ssrf):
     base = endpoint(base_url)
     if base.query:
@@ -166,7 +184,17 @@ def main():
     parser.add_argument("--timeout", type=int, default=300, help="network timeout in seconds")
     parser.add_argument("--busy", action="store_true", help="send two concurrent download requests")
     parser.add_argument("--ssrf", action="store_true", help="check source rejection on an isolated loopback worker")
+    parser.add_argument("--check-js-runtime-only", action="store_true",
+                        help="check Deno or Node; run under the worker service's user and PATH")
     args = parser.parse_args()
+    if args.check_js_runtime_only:
+        try:
+            check_js_runtime()
+        except CheckFailed as exc:
+            print(f"FAIL {exc}", file=sys.stderr)
+            return 1
+        return 0
+
     key = os.environ.get("WORKER_KEY", "").strip()
     if not args.base_url or not args.media_url or not key:
         parser.error("provide --base-url/WORKER_URL, --media-url/WORKER_TEST_MEDIA_URL, and WORKER_KEY")

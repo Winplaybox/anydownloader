@@ -41,7 +41,8 @@ If needed, set `COOKIES_FILE` to a server-side Netscape cookie file.
 subdomains. The worker reads the configured source on each request and gives
 yt-dlp a private writable copy. Never put a cookie file in the media directory
 or include it in a request. See the [VPS runbook](../docs/VPS_DEPLOY.md#11-ovd-download-worker-youtube-and-instagram)
-for YouTube runtimes, player settings, and extraction troubleshooting.
+for cookie refresh, missing-file failures, YouTube runtimes, and extraction
+troubleshooting.
 
 `/download` and `/extract` reject initial URLs with non-public IPs or DNS
 answers. The yt-dlp subprocess also checks DNS answers and actual Python
@@ -56,6 +57,10 @@ One download at a time, below-normal CPU priority, ~40 MB RAM when idle.
 Scratch files are removed after each download; expired results are purged every minute.
 
 ## Rollout smoke test
+On the VPS, first run `smoke_test.py --check-js-runtime-only` with the
+[worker service user and PATH](../docs/VPS_DEPLOY.md#11-ovd-download-worker-youtube-and-instagram).
+This preflight checks that Deno or Node runs and needs no worker key or URLs.
+
 After an approved rollout, export `WORKER_KEY` from your secret store, then
 run through the public proxy with a small video you are permitted to download:
 

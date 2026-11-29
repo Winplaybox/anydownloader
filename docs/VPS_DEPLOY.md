@@ -127,6 +127,21 @@ the Compose editor worker. After rollout approval, configure its private
 Keep the cookie files outside web and media roots with mode `0600`. yt-dlp
 rewrites its cookie jar on exit; the worker copies it per invocation so
 concurrent requests and upstream cookie changes do not overwrite the export.
+Re-export YouTube and Instagram cookies from a logged-in browser about every
+two weeks, and sooner if you see a YouTube bot check or an Instagram login
+error. Copy the fresh Netscape exports to the VPS at the configured paths,
+ensure the worker user owns them, and run `chmod 600` on both files. Restart
+the worker as part of the approved refresh, then smoke-test both sites. Replacing
+a file at the same path is picked up on the next request without a restart;
+changes to `worker.env` paths require one.
+
+A missing or unreadable configured `COOKIES_FILE` or
+`INSTAGRAM_COOKIES_FILE` is a hard failure for requests that select that
+file: `/extract` and `/download` return HTTP 502 before running yt-dlp.
+The worker does not retry without cookies or fall back to the default file when
+the selected Instagram file cannot be read. Unset paths are optional, and an
+unreadable file does not stop the service or make `/health` fail.
+
 Use a current `yt-dlp[default]` and a supported Deno or Node runtime visible to
 the service. yt-dlp prefers Deno; the worker also enables Node when on PATH.
 
@@ -146,7 +161,21 @@ the service. yt-dlp prefers Deno; the worker also enables Node when on PATH.
   egress. Do not re-enable native curl impersonation, which would bypass the
   Python socket checks.
 
-After approval and rollout, run the [worker smoke test](../pc-worker/README.md#rollout-smoke-test)
-once for an authorized public YouTube video and once for an authorized public
+After approval and rollout, first run the worker smoke script's runtime
+preflight on the VPS as the worker service user with the same PATH as the
+running worker, not your SSH shell's PATH. For systemd, get the user and PID
+with `systemctl show -p User -p MainPID <worker-unit>`; use the `PATH` entry
+from that PID's `/proc/<pid>/environ` without printing the rest of the environment.
+Substitute the actual service user, PATH and absolute paths:
+
+```sh
+sudo -u '<worker-user>' env PATH='<worker-service-PATH>' /usr/bin/python3 \
+  /path/to/anydownloader/pc-worker/smoke_test.py --check-js-runtime-only
+```
+
+The preflight needs no key or URLs. It reports whether `deno --version` or
+`node --version` runs; check that the version is supported by your yt-dlp release.
+Then run the [worker smoke test](../pc-worker/README.md#rollout-smoke-test) once
+for an authorized public YouTube video and once for an authorized public
 Instagram reel. It fetches a real signed file and verifies that changing its
 64-hex signature returns HTTP 403.
