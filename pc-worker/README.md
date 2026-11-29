@@ -39,6 +39,14 @@ used by this worker. Remove any old static files after switching.
 If needed, set `COOKIES_FILE` to a server-side Netscape cookie file; never put
 that file in the media directory or include it in a request.
 
+`/download` and `/extract` reject initial URLs with non-public IPs or DNS
+answers. The yt-dlp subprocess also checks DNS answers and actual Python
+socket destinations, including redirects and media fetches. It runs without
+proxies, local yt-dlp config or plugins, or the native curl transport, and
+limits FFmpeg inputs to local files and pipes. Live streams that require
+network access from FFmpeg will fail. This is not an OS network sandbox;
+deny private destinations at the network boundary as defense in depth.
+
 ## PC load
 One download at a time, below-normal CPU priority, ~40 MB RAM when idle.
 Scratch files are removed after each download; expired results are purged every minute.
