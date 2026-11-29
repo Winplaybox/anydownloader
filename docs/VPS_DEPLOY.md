@@ -84,12 +84,33 @@ Other admin endpoints: `POST /admin/ovd/credits/grant` (`{"user":"email|username
 
 ## 7. Backups and updates
 
+`deploy/backup.sh` takes a consistent online SQLite snapshot (`auth.db`, `jobs.db`, `autoclip.db`), packs a `0600` tarball + `.sha256` checksum, and optionally encrypts (AES-256 GPG) and ships it off-box using free tools (`rclone`, `rsync`, or `scp`).
+
+**Free off-box setup (recommended: `rclone` + Google Drive 15 GB free, no billing):**
+
 ```sh
-crontab -e   # 17 3 * * * /opt/ovd/deploy/backup.sh >> /var/log/ovd-backup.log 2>&1
+# 1. One-time on the VPS: install rclone and configure a free remote (e.g. "gdrive")
+curl -fsS https://rclone.org/install.sh | sh
+rclone config          # create remote named "gdrive" (credentials stay in ~/.config/rclone/rclone.conf, chmod 600)
+
+# 2. Optional (recommended): client-side AES-256 encryption before off-box upload
+install -m 600 /dev/null /root/.ovd-backup-passphrase
+python3 -c 'import secrets; print(secrets.token_urlsafe(48))' > /root/.ovd-backup-passphrase
+# Store a copy of this passphrase in your password manager — without it, .gpg backups cannot be restored.
+
+# 3. Nightly cron (fails loud if off-box upload fails or BACKUP_OFFBOX_DEST is unset)
+crontab -e
+# 17 3 * * * BACKUP_OFFBOX_REQUIRED=1 BACKUP_OFFBOX_DEST=gdrive:ovd-backups BACKUP_GPG_PASSPHRASE_FILE=/root/.ovd-backup-passphrase /opt/ovd/deploy/backup.sh >> /var/log/ovd-backup.log 2>&1
 ```
 
+Alternative free transports: set `BACKUP_OFFBOX_MODE=rsync` or `BACKUP_OFFBOX_MODE=scp` with `BACKUP_OFFBOX_DEST=user@backup-host:/path/to/ovd-backups` (optional `BACKUP_SSH_KEY` with `chmod 600` and `BACKUP_SSH_PORT`). Never put backup credentials or passphrases in `.env` or git.
+
 Update: `cd /opt/ovd && git pull && docker compose up -d --build`. Rollback: `git checkout <previous-sha> && docker compose up -d --build`.
-Restore: stop the stack, copy the `.db` files from a backup tarball into the `ovd_data` volume (`/data/db`, `/data/jobs`), start.
+
+Restore:
+1. Verify checksum: `sha256sum -c ovd-<stamp>.tar.gz[.gpg].sha256`
+2. If encrypted, decrypt: `gpg --decrypt --output ovd-<stamp>.tar.gz ovd-<stamp>.tar.gz.gpg`
+3. Stop the stack, extract the `.db` files into the `ovd_data` volume (`/data/db/auth.db`, `/data/jobs/jobs.db`, `/data/jobs/autoclip/autoclip.db`), and start.
 
 ## 8. Capacity on KVM 2
 
