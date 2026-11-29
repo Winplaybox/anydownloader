@@ -12,11 +12,13 @@ Endpoints:
 """
 import glob
 import hmac
+import ipaddress
 import json
 import os
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -109,6 +111,44 @@ def _priority_kwargs() -> dict:
     if os.name == "nt":
         return {"creationflags": 0x00004000}  # BELOW_NORMAL_PRIORITY_CLASS
     return {"preexec_fn": lambda: os.nice(10)}
+
+
+def _is_public_ip(address) -> bool:
+    if isinstance(address, ipaddress.IPv6Address):
+        embedded = address.ipv4_mapped or address.sixtofour
+        if embedded is not None:
+            return _is_public_ip(embedded)
+        if address.is_site_local:
+            return False
+    return address.is_global and not (
+        address.is_multicast or address.is_reserved or address.is_unspecified
+        or address.is_private or address.is_loopback or address.is_link_local
+    )
+
+
+def _is_public_source_url(url: str) -> bool:
+    if not url or "\\" in url or any(ord(char) < 33 or ord(char) == 127 for char in url):
+        return False
+    try:
+        parsed = urlsplit(url)
+        host = parsed.hostname
+        port = parsed.port
+        if (
+            parsed.scheme not in ("http", "https") or not host or "%" in host
+            or parsed.username is not None or parsed.password is not None
+        ):
+            return False
+        name = host.rstrip(".")
+        if name == "localhost" or name.endswith(".localhost"):
+            return False
+        try:
+            literal = ipaddress.ip_address(host)
+        except ValueError:
+            addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+            return bool(addresses) and all(_is_public_ip(ipaddress.ip_address(record[4][0])) for record in addresses)
+        return _is_public_ip(literal)
+    except (OSError, ValueError):
+        return False
 
 
 def extract_media_info(url: str) -> dict:
@@ -459,14 +499,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"ok": False, "error": "invalid JSON body"})
 
         url = body.get("url")
-        try:
-            parsed = urlsplit(url.strip()) if isinstance(url, str) else None
-            valid_url = parsed and parsed.scheme in ("http", "https") and parsed.hostname
-        except ValueError:
-            valid_url = False
-        if not valid_url:
-            return self._send(400, {"ok": False, "error": "valid http(s) URL required"})
-        url = url.strip()
+        url = url.strip() if isinstance(url, str) else ""
+        if not _is_public_source_url(url):
+            return self._send(400, {"ok": False, "error": "public http(s) URL without credentials required"})
 
         if path == "/extract":
             try:

@@ -39,6 +39,10 @@ used by this worker. Remove any old static files after switching.
 If needed, set `COOKIES_FILE` to a server-side Netscape cookie file; never put
 that file in the media directory or include it in a request.
 
+`/download` and `/extract` reject source URLs whose initial hostname resolves
+to non-public addresses. yt-dlp can still follow redirects or re-resolve DNS;
+restrict the worker's network access to private destinations as well.
+
 ## PC load
 One download at a time, below-normal CPU priority, ~40 MB RAM when idle.
 Scratch files are removed after each download; expired results are purged every minute.

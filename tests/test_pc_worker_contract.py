@@ -2,6 +2,7 @@ import importlib.util
 import io
 import json
 import os
+import socket
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from email import message_from_bytes
@@ -16,6 +17,14 @@ KEY = "test-worker-key"
 VIDEO_URL = "https://www.youtube.com/watch?v=media-id"
 INSTAGRAM_URL = "https://www.instagram.com/reel/media-id/"
 MEDIA = b"mock media contents"
+
+
+def resolved_addresses(*addresses):
+    return [
+        (socket.AF_INET6, socket.SOCK_STREAM, 0, "", (address, 0, 0, 0))
+        if ":" in address else (socket.AF_INET, socket.SOCK_STREAM, 0, "", (address, 0))
+        for address in addresses
+    ]
 
 
 @pytest.fixture
@@ -33,6 +42,7 @@ def worker(tmp_path, monkeypatch):
     monkeypatch.setattr(module, "WORKER_KEY", KEY)
     monkeypatch.setattr(module, "PUBLIC_BASE", "https://worker.example.test")
     monkeypatch.setattr(module, "_ffmpeg_dir", lambda: "")
+    monkeypatch.setattr(module.socket, "getaddrinfo", lambda *args, **kwargs: resolved_addresses("8.8.8.8"))
     return module
 
 
@@ -164,6 +174,56 @@ def test_invalid_download_request_returns_400(worker, body):
     status, _, response = request(worker, "POST", "/download", body, {"X-Worker-Key": KEY})
     assert status == 400 and json.loads(response)["ok"] is False
     assert not list(Path(worker.MEDIA_DIR).iterdir())
+
+
+@pytest.mark.parametrize("path", ["/download", "/extract"])
+@pytest.mark.parametrize(
+    ("url", "dns"),
+    [
+        ("http://localhost./media", ()),
+        ("http://127.0.0.1/media", ()),
+        ("http://10.0.0.1/media", ()),
+        ("http://192.168.0.1/media", ()),
+        ("http://169.254.169.254/media", ()),
+        ("http://0.0.0.0/media", ()),
+        ("http://224.0.0.1/media", ()),
+        ("http://240.0.0.1/media", ()),
+        ("http://[::1]/media", ()),
+        ("http://[::ffff:127.0.0.1]/media", ()),
+        ("http://[2002:7f00:1::]/media", ()),
+        ("http://[ff02::1]/media", ()),
+        ("http://[fe80::1]/media", ()),
+        ("https://private.example.test/media", ("192.168.1.2",)),
+        ("https://mixed.example.test/media", ("8.8.8.8", "::ffff:10.0.0.1")),
+        ("https://unresolved.example.test/media", ()),
+        ("https://user:pass@public.example.test/media", ("8.8.8.8",)),
+        ("file:///media", ()),
+    ],
+)
+def test_nonpublic_sources_are_rejected_before_ytdlp(worker, monkeypatch, path, url, dns):
+    def fail(*args, **kwargs):
+        pytest.fail("worker started a downloader for a rejected source")
+
+    monkeypatch.setattr(worker.socket, "getaddrinfo", lambda *args, **kwargs: resolved_addresses(*dns))
+    monkeypatch.setattr(worker.subprocess, "run", fail)
+    status, _, body = request(worker, "POST", path, json.dumps({"url": url}).encode(), {"X-Worker-Key": KEY})
+    assert status == 400 and json.loads(body)["ok"] is False
+
+
+def test_public_dns_allows_extract_and_checks_all_address_families(worker, monkeypatch):
+    def resolve(host, port, *, type):
+        assert (host, port, type) == ("public.example.test", None, socket.SOCK_STREAM)
+        return resolved_addresses("8.8.8.8", "2606:4700:4700::1111")
+
+    url = "https://public.example.test/media"
+    monkeypatch.setattr(worker.socket, "getaddrinfo", resolve)
+    def run(cmd, **kwargs):
+        assert cmd[-1] == url
+        return subprocess.CompletedProcess(cmd, 0, stdout="{}")
+
+    monkeypatch.setattr(worker.subprocess, "run", run)
+    status, _, body = request(worker, "POST", "/extract", json.dumps({"url": url}).encode(), {"X-Worker-Key": KEY})
+    assert status == 200 and json.loads(body)["ok"] is True
 
 
 @pytest.mark.parametrize(("failure", "code", "event"), [("exit", 502, "download_failed"), ("empty", 502, "download_failed"), ("timeout", 504, "download_timeout")])
