@@ -42,3 +42,17 @@ that file in the media directory or include it in a request.
 ## PC load
 One download at a time, below-normal CPU priority, ~40 MB RAM when idle.
 Scratch files are removed after each download; expired results are purged every minute.
+
+## Rollout smoke test
+After an approved rollout, export `WORKER_KEY` from your secret store, then
+run through the public proxy with a small video you are permitted to download:
+
+```sh
+python3 pc-worker/smoke_test.py --base-url https://worker.winplaybox.in --media-url '<test video URL>'
+```
+
+`WORKER_URL` and `WORKER_TEST_MEDIA_URL` can replace the URL flags. The script
+exits nonzero if health, authentication, the signed file fetch, or signature
+rejection fails. It does not print the key or signed URL. With an otherwise
+idle worker and a test video that takes long enough for two requests to
+overlap, add `--busy` to require one 200 and one 429.
