@@ -93,9 +93,26 @@ def check_busy(download_url, payload, key, timeout):
     print("PASS concurrent /download requests: 200 and 429")
 
 
-def smoke(base_url, media_url, key, height, timeout, busy):
-    if endpoint(base_url).query:
+def check_ssrf(download_url, payload, key, timeout):
+    targets = (
+        ("loopback", "http://127.0.0.1/"),
+        ("link-local metadata", "http://169.254.169.254/latest/meta-data/"),
+        ("decimal loopback", "http://2130706433/"),
+    )
+    for label, url in targets:
+        with request(download_url, timeout, {**payload, "url": url}, key) as response:
+            expect_status(response, 400, f"{label} source")
+            if json_object(response, f"{label} source").get("ok") is not False:
+                raise CheckFailed(f"{label} source: expected ok=false")
+        print(f"PASS /download rejects {label} source: 400")
+
+
+def smoke(base_url, media_url, key, height, timeout, busy, ssrf):
+    base = endpoint(base_url)
+    if base.query:
         raise CheckFailed("base URL must not contain a query string")
+    if ssrf and base.hostname not in ("127.0.0.1", "::1", "localhost"):
+        raise CheckFailed("--ssrf is only for an isolated test worker on loopback")
     download_url = f"{base_url}/download"
     payload = {"url": media_url, "kind": "video", "height": height}
     with request(f"{base_url}/health", timeout) as response:
@@ -135,6 +152,8 @@ def smoke(base_url, media_url, key, height, timeout, busy):
     with request(tampered_url, timeout) as response:
         expect_status(response, 403, "tampered signed file")
     print("PASS tampered signed file: 403")
+    if ssrf:
+        check_ssrf(download_url, payload, key, timeout)
     if busy:
         check_busy(download_url, payload, key, timeout)
 
@@ -146,6 +165,7 @@ def main():
     parser.add_argument("--height", type=int, default=1080)
     parser.add_argument("--timeout", type=int, default=300, help="network timeout in seconds")
     parser.add_argument("--busy", action="store_true", help="send two concurrent download requests")
+    parser.add_argument("--ssrf", action="store_true", help="check source rejection on an isolated loopback worker")
     args = parser.parse_args()
     key = os.environ.get("WORKER_KEY", "").strip()
     if not args.base_url or not args.media_url or not key:
@@ -153,7 +173,7 @@ def main():
     if args.height <= 0 or args.timeout <= 0:
         parser.error("--height and --timeout must be positive")
     try:
-        smoke(args.base_url.strip().rstrip("/"), args.media_url.strip(), key, args.height, args.timeout, args.busy)
+        smoke(args.base_url.strip().rstrip("/"), args.media_url.strip(), key, args.height, args.timeout, args.busy, args.ssrf)
     except CheckFailed as exc:
         print(f"FAIL {exc}", file=sys.stderr)
         return 1

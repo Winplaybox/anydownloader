@@ -56,3 +56,8 @@ exits nonzero if health, authentication, the signed file fetch, or signature
 rejection fails. It does not print the key or signed URL. With an otherwise
 idle worker and a test video that takes long enough for two requests to
 overlap, add `--busy` to require one 200 and one 429.
+
+On an isolated loopback worker running the source URL guard, add `--ssrf`
+to require HTTP 400 for the loopback, link-local metadata, and decimal
+loopback test URLs. Stub yt-dlp in this environment so no real download or
+metadata request can be made if the guard is missing.
