@@ -114,13 +114,15 @@ def check_js_runtime():
         executable = shutil.which(runtime)
         if executable:
             try:
-                subprocess.run(
+                result = subprocess.run(
                     [executable, "--version"], check=True, timeout=5,
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    encoding="utf-8", errors="replace",
                 )
             except (OSError, subprocess.SubprocessError):
                 continue
-            print(f"PASS {runtime} runs on PATH")
+            version = result.stdout.strip().partition("\n")[0]
+            print(f"PASS {runtime} runs on PATH: {version}")
             return
     raise CheckFailed("no working Deno or Node on PATH; run under the worker service's user and PATH")
 
