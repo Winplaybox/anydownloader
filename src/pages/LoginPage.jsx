@@ -38,8 +38,6 @@ export default function LoginPage() {
   const returnTo = new URLSearchParams(location.search).get('return') || '/ai-video-editor';
 
   useEffect(() => {
-    document.title = 'Sign In — OVD & WinPlayBox';
-
     // If user is already logged in, redirect
     try {
       const cached = localStorage.getItem('wpb_session_data');

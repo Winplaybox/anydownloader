@@ -38,8 +38,6 @@ export default function SignUpPage() {
   const returnTo = new URLSearchParams(location.search).get('return') || '/ai-video-editor';
 
   useEffect(() => {
-    document.title = 'Create Account (+5 Free Credits) — OVD & WinPlayBox';
-
     try {
       const cached = localStorage.getItem('wpb_session_data');
       if (cached) {

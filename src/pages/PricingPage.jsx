@@ -405,7 +405,6 @@ export default function PricingPage() {
   const [resetting, setResetting] = useState(false);
 
   useEffect(() => {
-    document.title = 'Plans & Pricing — AI Video Editor (480p to 8K) | OVD';
     const cached = localStorage.getItem('wpb_session_data');
     if (cached) {
       try { setSession(JSON.parse(cached)); } catch {}

@@ -25,27 +25,6 @@ const FAQS = [
     'Yes. A QR code is generated instantly below your link. Download it as a PNG and print it on posters, product packaging, visiting cards or your shop counter.'],
 ];
 
-function setMeta() {
-  const title = 'YouTube Subscribe Link Generator (Auto Subscribe Popup) - Free | OVD';
-  const desc = 'Create a YouTube auto-subscribe link that opens the Subscribe popup instantly. Free sub_confirmation link, QR code and HTML button for any channel - no login.';
-  document.title = title;
-  const set = (sel, attr, val) => {
-    let el = document.querySelector(sel);
-    if (!el) {
-      el = document.createElement(sel.startsWith('link') ? 'link' : 'meta');
-      const m = sel.match(/\[(\w+)="([^"]+)"\]/);
-      if (m) el.setAttribute(m[1], m[2]);
-      document.head.appendChild(el);
-    }
-    el.setAttribute(attr, val);
-  };
-  set('meta[name="description"]', 'content', desc);
-  set('meta[property="og:title"]', 'content', title);
-  set('meta[property="og:description"]', 'content', desc);
-  set('meta[property="og:url"]', 'content', PAGE_URL);
-  set('link[rel="canonical"]', 'href', PAGE_URL);
-}
-
 const JSON_LD = JSON.stringify([
   {
     '@context': 'https://schema.org', '@type': 'WebApplication', name: 'YouTube Subscribe Link Generator',
@@ -95,13 +74,12 @@ export default function YouTubeSubscribeLinkPage() {
   const result = useMemo(() => (input.trim() ? buildSubscribeLink(input) : null), [input]);
 
   useEffect(() => {
-    setMeta();
-    const s = document.createElement('script');
+    const s = document.getElementById('ld-yt-subscribe') || document.createElement('script');
     s.type = 'application/ld+json';
     s.id = 'ld-yt-subscribe';
     s.text = JSON_LD;
-    document.head.appendChild(s);
-    return () => { document.getElementById('ld-yt-subscribe')?.remove(); };
+    if (!s.isConnected) document.head.appendChild(s);
+    return () => { s.remove(); };
   }, []);
 
   const qrDataUrl = useMemo(() => {

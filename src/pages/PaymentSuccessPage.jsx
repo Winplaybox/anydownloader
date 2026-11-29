@@ -17,8 +17,6 @@ export default function PaymentSuccessPage() {
   const sessionId = query.get('session_id') || '';
 
   useEffect(() => {
-    document.title = 'Payment Successful — Plan Activated | OVD';
-
     async function refreshSession() {
       try {
         const token = localStorage.getItem('wpb_token');
