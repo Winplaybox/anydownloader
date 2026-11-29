@@ -26,6 +26,7 @@ import tempfile
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -52,6 +53,8 @@ WORKER_KEY = os.environ.get("WORKER_KEY", "").strip()
 MAX_HEIGHT = int(os.environ.get("MAX_HEIGHT", "1080"))
 DOWNLOAD_TIMEOUT_S = int(os.environ.get("DOWNLOAD_TIMEOUT_S", "240"))
 COOKIES_FILE = os.environ.get("COOKIES_FILE", "").strip()
+INSTAGRAM_COOKIES_FILE = os.environ.get("INSTAGRAM_COOKIES_FILE", "").strip()
+YOUTUBE_PLAYER_CLIENTS = os.environ.get("WORKER_YOUTUBE_PLAYER_CLIENTS", "").strip()
 
 NGROK_DOMAIN = os.environ.get("NGROK_DOMAIN", "").strip()
 PUBLIC_BASE = (
@@ -191,29 +194,51 @@ def _ytdlp_command() -> list[str]:
     ]
 
 
+@contextmanager
+def _run_options(url: str):
+    host = (urlsplit(url).hostname or "").rstrip(".")
+    options = ["--remote-components", "ejs:github"]
+    if shutil.which("node"):
+        options += ["--js-runtimes", "node"]
+    ff = _ffmpeg_dir()
+    if ff:
+        options += ["--ffmpeg-location", ff]
+    if YOUTUBE_PLAYER_CLIENTS and (
+        host == "youtu.be" or host == "youtube.com" or host.endswith(".youtube.com")
+    ):
+        options += ["--extractor-args", f"youtube:player_client={YOUTUBE_PLAYER_CLIENTS}"]
+
+    source = COOKIES_FILE
+    if INSTAGRAM_COOKIES_FILE and (host == "instagram.com" or host.endswith(".instagram.com")):
+        source = INSTAGRAM_COOKIES_FILE
+    if not source:
+        yield options
+        return
+
+    with tempfile.TemporaryDirectory(prefix="ovd-cookies-") as directory:
+        cookiefile = os.path.join(directory, "cookies.txt")
+        try:
+            shutil.copyfile(source, cookiefile)
+            os.chmod(cookiefile, 0o600)
+        except OSError:
+            raise RuntimeError("configured worker cookie file could not be read") from None
+        yield [*options, "--cookies", cookiefile]
+
+
 def extract_media_info(url: str) -> dict:
     """Extract metadata, formats, audios, and thumbnails using local yt-dlp."""
     cmd = [
         *_ytdlp_command(),
         "--skip-download", "--no-playlist", "--no-progress",
-        "--remote-components", "ejs:github",
         "-J",
     ]
-    deno = shutil.which("deno")
-    if deno:
-        cmd += ["--js-runtimes", "deno"]
-    ff = _ffmpeg_dir()
-    if ff:
-        cmd += ["--ffmpeg-location", ff]
-    if COOKIES_FILE and os.path.isfile(COOKIES_FILE):
-        cmd += ["--cookies", COOKIES_FILE]
-    cmd.append(url)
 
     log(f"extracting {url}")
-    proc = subprocess.run(
-        cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-        timeout=35, **_priority_kwargs(),
-    )
+    with _run_options(url) as options:
+        proc = subprocess.run(
+            [*cmd, *options, url], capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=35, **_priority_kwargs(),
+        )
     if proc.returncode != 0:
         err = (proc.stderr or proc.stdout or "yt-dlp extract failed").strip()
         log(f"extract failed: {err[:200]}")
@@ -412,7 +437,6 @@ def download(url: str, kind: str = "video", height: int = 1080, quality: str = "
             cmd = [
                 *_ytdlp_command(),
                 "--no-playlist", "--no-progress", "--quiet", "--restrict-filenames",
-                "--remote-components", "ejs:github",
                 "-x", "--audio-format", "mp3", "--audio-quality", str(quality),
                 "-o", os.path.join(workdir, "%(id)s.%(ext)s"),
             ]
@@ -425,26 +449,16 @@ def download(url: str, kind: str = "video", height: int = 1080, quality: str = "
             cmd = [
                 *_ytdlp_command(),
                 "--no-playlist", "--no-progress", "--quiet", "--restrict-filenames",
-                "--remote-components", "ejs:github",
                 "-f", fmt, "--merge-output-format", "mp4",
                 "-o", os.path.join(workdir, "%(id)s.%(ext)s"),
             ]
             ext = "mp4"
 
-        deno = shutil.which("deno")
-        if deno:
-            cmd += ["--js-runtimes", "deno"]
-        ff = _ffmpeg_dir()
-        if ff:
-            cmd += ["--ffmpeg-location", ff]
-        if COOKIES_FILE and os.path.isfile(COOKIES_FILE):
-            cmd += ["--cookies", COOKIES_FILE]
-        cmd.append(url)
-
-        proc = subprocess.run(
-            cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=DOWNLOAD_TIMEOUT_S, **_priority_kwargs(),
-        )
+        with _run_options(url) as options:
+            proc = subprocess.run(
+                [*cmd, *options, url], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=DOWNLOAD_TIMEOUT_S, **_priority_kwargs(),
+            )
         if proc.returncode != 0:
             raise RuntimeError("yt-dlp failed")
 
@@ -631,6 +645,8 @@ def _start_cleaner_thread() -> None:
 def main() -> None:
     if not WORKER_KEY:
         sys.exit("Missing in worker.env: WORKER_KEY")
+    if YOUTUBE_PLAYER_CLIENTS and not re.fullmatch(r"[a-z0-9_]+(?:,[a-z0-9_]+)*", YOUTUBE_PLAYER_CLIENTS):
+        sys.exit("WORKER_YOUTUBE_PLAYER_CLIENTS must be a comma-separated list of yt-dlp client names.")
     try:
         base = urlsplit(PUBLIC_BASE)
         _ = base.port

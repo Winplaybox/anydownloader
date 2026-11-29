@@ -40,6 +40,8 @@ def worker(tmp_path, monkeypatch):
     cookies.write_text("# Netscape HTTP Cookie File\n")
     monkeypatch.setattr(module, "MEDIA_DIR", str(store))
     monkeypatch.setattr(module, "COOKIES_FILE", str(cookies))
+    monkeypatch.setattr(module, "INSTAGRAM_COOKIES_FILE", "")
+    monkeypatch.setattr(module, "YOUTUBE_PLAYER_CLIENTS", "")
     monkeypatch.setattr(module, "WORKER_KEY", KEY)
     monkeypatch.setattr(module, "PUBLIC_BASE", "https://worker.example.test")
     monkeypatch.setattr(module, "_ffmpeg_dir", lambda: "")
@@ -86,9 +88,15 @@ def test_download_rejects_missing_or_bad_key(worker, headers):
     ],
 )
 def test_download_success_uses_server_cookies_and_returns_signed_url(worker, monkeypatch, auth, url, kind, mime):
+    copies = []
+
     def run(cmd, **kwargs):
         assert cmd[-1] == url
-        assert cmd[cmd.index("--cookies") + 1] == worker.COOKIES_FILE
+        source = Path(worker.COOKIES_FILE)
+        copy = Path(cmd[cmd.index("--cookies") + 1])
+        assert copy != source and copy.read_bytes() == source.read_bytes()
+        copy.write_text("modified by yt-dlp")
+        copies.append(copy)
         if kind == "video":
             assert "[height<=1080]" in cmd[cmd.index("-f") + 1]
         return mock_download(cmd, **kwargs)
@@ -96,6 +104,8 @@ def test_download_success_uses_server_cookies_and_returns_signed_url(worker, mon
     monkeypatch.setattr(worker.subprocess, "run", run)
     status, headers, body = post(worker, auth, url=url, kind=kind, height=1080)
     assert status == 200
+    assert not copies[0].exists()
+    assert Path(worker.COOKIES_FILE).read_text() == "# Netscape HTTP Cookie File\n"
     assert headers["Cache-Control"] == "no-store"
     payload = json.loads(body)
     assert set(payload) == {"ok", "url"} and payload["ok"] is True
@@ -216,6 +226,40 @@ def test_nonpublic_sources_are_rejected_before_ytdlp(worker, monkeypatch, path, 
     assert status == 400 and json.loads(body)["ok"] is False
 
 
+@pytest.mark.parametrize(("url", "cookie_source", "youtube_args"), [
+    (INSTAGRAM_URL, "instagram", None),
+    (VIDEO_URL, "default", "youtube:player_client=default,mweb"),
+    ("https://instagram.com.example.test/media", "default", None),
+])
+def test_extract_uses_platform_options_without_proxy(worker, monkeypatch, tmp_path, url, cookie_source, youtube_args):
+    instagram = tmp_path / "instagram.txt"
+    instagram.write_text("# Netscape HTTP Cookie File\n# Instagram session\n")
+    monkeypatch.setattr(worker, "INSTAGRAM_COOKIES_FILE", str(instagram))
+    monkeypatch.setattr(worker, "YOUTUBE_PLAYER_CLIENTS", "default,mweb")
+    monkeypatch.setattr(worker.shutil, "which", lambda name: "/usr/bin/node" if name == "node" else None)
+    monkeypatch.setenv("YTDLP_PROXY", "http://proxy.example.test:8888")
+    copies = []
+
+    def run(cmd, **kwargs):
+        path = Path(cmd[cmd.index("--cookies") + 1])
+        source = instagram if cookie_source == "instagram" else Path(worker.COOKIES_FILE)
+        copies.append(path)
+        assert path != source and path.read_bytes() == source.read_bytes()
+        assert cmd[cmd.index("--js-runtimes") + 1] == "node"
+        if youtube_args is None:
+            assert "--extractor-args" not in cmd
+        else:
+            assert cmd[cmd.index("--extractor-args") + 1] == youtube_args
+        assert cmd[cmd.index("--proxy") + 1] == ""
+        assert cmd[-1] == url
+        return subprocess.CompletedProcess(cmd, 0, stdout="{}")
+
+    monkeypatch.setattr(worker.subprocess, "run", run)
+    status, _, body = request(worker, "POST", "/extract", json.dumps({"url": url}).encode(), {"X-Worker-Key": KEY})
+    assert status == 200 and json.loads(body)["ok"] is True
+    assert not copies[0].exists()
+
+
 def test_public_dns_allows_extract_and_checks_all_address_families(worker, monkeypatch):
     def resolve(host, port, *, type):
         assert (host, port, type) == ("public.example.test", None, socket.SOCK_STREAM)
@@ -279,10 +323,12 @@ def test_downloader_guard_checks_redirect_and_rebinding_connections(worker, monk
 @pytest.mark.parametrize(("failure", "code", "event"), [("exit", 502, "download_failed"), ("empty", 502, "download_failed"), ("timeout", 504, "download_timeout")])
 def test_failed_download_cleans_scratch_and_never_exposes_source_or_cookies(worker, monkeypatch, capsys, failure, code, event):
     url = VIDEO_URL + "&private=not-for-logs"
+    copies = []
 
     def run(cmd, **kwargs):
         path = Path(cmd[cmd.index("-o") + 1]).parent / "incomplete.mp4.part"
         path.write_bytes(b"partial")
+        copies.append(Path(cmd[cmd.index("--cookies") + 1]))
         if failure == "timeout":
             raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
         return subprocess.CompletedProcess(cmd, int(failure == "exit"), stderr=f"{url} {worker.COOKIES_FILE}")
@@ -291,6 +337,7 @@ def test_failed_download_cleans_scratch_and_never_exposes_source_or_cookies(work
     status, _, body = post(worker, {"X-Worker-Key": KEY}, url=url)
     assert status == code and json.loads(body)["ok"] is False
     assert not list(Path(worker.MEDIA_DIR).iterdir())
+    assert not copies[0].exists()
     assert not worker._LOCK.locked()
     out = capsys.readouterr().out
     assert json.loads(out)["event"] == event
