@@ -111,3 +111,42 @@ docker compose restart caddy
 
 - Render.com service: suspend it once `api.winplaybox.in` is healthy (the keep-alive workflow is retired).
 - The hourly health monitor now checks `https://api.winplaybox.in`.
+
+## 11. OVD download worker: YouTube and Instagram
+
+This is the standalone `pc-worker` service behind `worker.winplaybox.in`, not
+the Compose editor worker. After rollout approval, configure its private
+`worker.env`, not the Compose `.env`:
+
+| Setting | Meaning |
+|---|---|
+| `COOKIES_FILE` | Default Netscape cookie file; use a fresh export for YouTube. |
+| `INSTAGRAM_COOKIES_FILE` | Fresh signed-in Instagram Netscape cookie file; overrides the default for direct Instagram URLs only. |
+| `WORKER_YOUTUBE_PLAYER_CLIENTS` | Optional comma-separated yt-dlp client names for direct YouTube URLs. Leave blank for upstream defaults; use an override only after testing against the installed yt-dlp version and the same account. |
+
+Keep the cookie files outside web and media roots with mode `0600`. yt-dlp
+rewrites its cookie jar on exit; the worker copies it per invocation so
+concurrent requests and upstream cookie changes do not overwrite the export.
+Use a current `yt-dlp[default]` and a supported Deno or Node runtime visible to
+the service. yt-dlp prefers Deno; the worker also enables Node when on PATH.
+
+- **YouTube bot check/429:** Test with a fresh cookie export and the JS runtime
+  installed. A player override or working challenge runtime does not fix an
+  upstream block on the VPS egress IP. If the block persists, use a trusted
+  worker host or operator-managed network route with suitable egress and
+  public-only destination filtering. Do not set an HTTP or SOCKS proxy in
+  yt-dlp: it would hide the destination of redirects and media requests from
+  the worker's socket guard. `YTDLP_PROXY` remains disabled.
+- **Instagram connection errors:** An HTTP 400 on the worker indicates its
+  initial source URL/DNS check. For a 502, use authenticated `/extract` to see
+  the extractor error. If it reports a login wall or empty media response,
+  try the separate Instagram export and confirm the account can view the
+  exact post. If it reports DNS, TLS or timeout errors, verify DNS answers and
+  IPv4/IPv6 connectivity from the worker's service environment before changing
+  egress. Do not re-enable native curl impersonation, which would bypass the
+  Python socket checks.
+
+After approval and rollout, run the [worker smoke test](../pc-worker/README.md#rollout-smoke-test)
+once for an authorized public YouTube video and once for an authorized public
+Instagram reel. It fetches a real signed file and verifies that changing its
+64-hex signature returns HTTP 403.

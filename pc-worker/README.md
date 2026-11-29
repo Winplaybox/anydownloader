@@ -36,8 +36,12 @@ The worker stores files outside the web root, in `WORKER_MEDIA_DIR` or a private
 directory under the system temp directory. Do not expose it through static
 hosting. The old `STATIC_*` and `OVD_API_KEY`/`OVD_BASE` settings are no longer
 used by this worker. Remove any old static files after switching.
-If needed, set `COOKIES_FILE` to a server-side Netscape cookie file; never put
-that file in the media directory or include it in a request.
+If needed, set `COOKIES_FILE` to a server-side Netscape cookie file.
+`INSTAGRAM_COOKIES_FILE` overrides it for links on `instagram.com` and its
+subdomains. The worker reads the configured source on each request and gives
+yt-dlp a private writable copy. Never put a cookie file in the media directory
+or include it in a request. See the [VPS runbook](../docs/VPS_DEPLOY.md#11-ovd-download-worker-youtube-and-instagram)
+for YouTube runtimes, player settings, and extraction troubleshooting.
 
 `/download` and `/extract` reject initial URLs with non-public IPs or DNS
 answers. The yt-dlp subprocess also checks DNS answers and actual Python
