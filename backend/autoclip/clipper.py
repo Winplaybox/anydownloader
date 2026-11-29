@@ -49,10 +49,12 @@ def render_clip(*, src: str, info: Dict[str, Any], clip: Dict[str, Any], words: 
     frame = reframe.decide(src, info, s, e, settings["layout"])
     cw = clip_words(words, s, e)
     font = config.FONT_BY_LANG.get((lang or "").split("-")[0], config.DEFAULT_FONT)
+    custom = settings.get("caption") or {}
+    font_entry = config.CAPTION_FONTS.get(custom.get("font"))
+    caption_font = font_entry[1] if font_entry else font
     hook = _hook_lines(clip["hook"]) if settings.get("hook") and clip.get("hook") else None
-    doc = _cap.build_ass(words=cw, style=settings["caption_style"], width=out_w, height=out_h, font=font,
-                         accent=settings["accent"], hook=hook, duration=dur, overlay_font=config.DEFAULT_FONT
-                         if font == config.DEFAULT_FONT else font)
+    doc = _cap.build_ass(words=cw, style=settings["caption_style"], width=out_w, height=out_h, font=caption_font,
+                         accent=settings["accent"], hook=hook, duration=dur, overlay_font=font, overrides=custom)
     with open(ass, "w", encoding="utf-8") as f:
         f.write(doc)
 

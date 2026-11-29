@@ -3,6 +3,7 @@
 Browser (frontend on GitHub Pages / *.winplaybox.in):
   GET  /api/autoclip/health
   GET  /api/autoclip/options
+  GET  /api/autoclip/caption-fonts/{id}
   POST /api/autoclip/jobs                         multipart(file, settings...) | JSON {url, settings}
   GET  /api/autoclip/jobs/{id}                    X-Job-Token
   POST /api/autoclip/jobs/{id}/cancel             X-Job-Token
@@ -114,6 +115,19 @@ async def options(request: Request) -> Response:
     unlimited = bool(authenticate_admin(request, allow_bearer_jwt=False))
     return JSONResponse({"ok": True, **config.public_options(), "unlimited": unlimited},
                         headers={"Cache-Control": "public, max-age=300"})
+
+
+async def caption_font(request: Request) -> Response:
+    if (d := _disabled()):
+        return d
+    entry = config.CAPTION_FONTS.get(request.path_params["id"])
+    if not entry:
+        return _err(404, "NotFound", "Unknown caption font.")
+    path = os.path.join(media.FONTS_DIR, entry[2])
+    if not os.path.isfile(path):
+        return _err(404, "NotFound", "Caption font is unavailable.")
+    return FileResponse(path, media_type="font/otf" if path.endswith(".otf") else "font/ttf",
+                        headers={"Cache-Control": "public, max-age=86400"})
 
 
 async def create_job(request: Request) -> Response:
@@ -477,6 +491,7 @@ _P = "/api/autoclip"
 routes_autoclip = [
     Route(f"{_P}/health", health, methods=["GET"]),
     Route(f"{_P}/options", options, methods=["GET"]),
+    Route(f"{_P}/caption-fonts/{{id}}", caption_font, methods=["GET"]),
     Route(f"{_P}/jobs", create_job, methods=["POST"]),
     Route(f"{_P}/keys/test", test_key, methods=["POST"]),
     Route(f"{_P}/models", stt_models, methods=["GET"]),

@@ -1,6 +1,7 @@
 """All AutoClip settings. Env only; nothing secret is ever logged or returned."""
 from __future__ import annotations
 
+import math
 import os
 import re
 from typing import Any, Dict, List
@@ -129,6 +130,66 @@ DEFAULT_FONT = "Inter Black"
 
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 
+CAPTION_FONTS = {
+    "inter": ("Inter Black", DEFAULT_FONT, "Inter-Black.otf"),
+    "devanagari": ("Noto Sans Devanagari", "Noto Sans Devanagari Black", "NotoSansDevanagari-Black.ttf"),
+    "bengali": ("Noto Sans Bengali", "Noto Sans Bengali Black", "NotoSansBengali-Black.ttf"),
+    "tamil": ("Noto Sans Tamil", "Noto Sans Tamil Black", "NotoSansTamil-Black.ttf"),
+    "arabic": ("Noto Sans Arabic", "Noto Sans Arabic Black", "NotoSansArabic-Black.ttf"),
+}
+
+CAPTION_FIELDS = {
+    "font": {"label": "Font family", "choices": [
+        {"id": "auto", "name": "Auto (match language)"},
+        *({"id": key, "name": name, "asset": f"/caption-fonts/{key}"} for key, (name, _, _) in CAPTION_FONTS.items()),
+    ]},
+    "size": {"label": "Font size", "min": 24, "max": 140},
+    "text_color": {"label": "Text color", "type": "color"},
+    "highlight_color": {"label": "Highlight color", "type": "color"},
+    "outline_color": {"label": "Outline color", "type": "color"},
+    "outline_width": {"label": "Outline width", "min": 0, "max": 20},
+    "shadow_color": {"label": "Shadow color", "type": "color"},
+    "shadow_depth": {"label": "Shadow depth", "min": 0, "max": 20},
+    "box_color": {"label": "Box color", "type": "color"},
+    "box_opacity": {"label": "Box opacity (%)", "min": 0, "max": 100},
+    "position": {"label": "Position", "choices": [
+        {"id": key, "name": key.title()} for key in ("top", "middle", "bottom")
+    ]},
+    "margin": {"label": "Vertical offset (% of frame)", "min": 0, "max": 40},
+    "casing": {"label": "Letter case", "choices": [
+        {"id": key, "name": label} for key, label in
+        (("as-is", "As spoken"), ("upper", "UPPERCASE"), ("lower", "lowercase"), ("title", "Title Case"))
+    ]},
+    "max_words": {"label": "Words per caption", "min": 1, "max": 12},
+    "animation": {"label": "Animation", "choices": [
+        {"id": key, "name": label} for key, label in
+        (("static", "Static"), ("highlight", "Word highlight"), ("karaoke", "Karaoke fill"),
+         ("pop", "Pop"), ("build-up", "Build-up"))
+    ]},
+}
+
+
+def caption_overrides(raw: Any) -> Dict[str, Any]:
+    if not isinstance(raw, dict):
+        return {}
+    result = {}
+    for key, spec in CAPTION_FIELDS.items():
+        value = raw.get(key)
+        if "choices" in spec:
+            if isinstance(value, str) and value in {item["id"] for item in spec["choices"]}:
+                result[key] = value
+        elif spec.get("type") == "color":
+            if isinstance(value, str) and _HEX.fullmatch(value):
+                result[key] = value.upper()
+        elif not isinstance(value, bool):
+            try:
+                number = float(value)
+                if math.isfinite(number) and number.is_integer() and spec["min"] <= number <= spec["max"]:
+                    result[key] = int(number)
+            except (TypeError, ValueError, OverflowError):
+                pass
+    return result
+
 
 def clean_settings(raw: Dict[str, Any]) -> Dict[str, Any]:
     """Validate/normalise user settings. Never trusts the client; unknown keys are dropped."""
@@ -152,6 +213,7 @@ def clean_settings(raw: Dict[str, Any]) -> Dict[str, Any]:
         res = 1080
     stt = str(raw.get("stt_model", "auto")).strip().lower()
     focus = re.sub(r"\s+", " ", str(raw.get("focus", "") or "")).strip()[:300]
+    custom = caption_overrides(raw.get("caption")) if style != "none" else {}
     return {
         "max_clips": int(num("max_clips", 5, 1, MAX_CLIPS)),
         "min_len": min_len,
@@ -164,12 +226,16 @@ def clean_settings(raw: Dict[str, Any]) -> Dict[str, Any]:
         "hook": str(raw.get("hook", "1")).lower() not in ("0", "false", "no", "off"),
         "focus": focus,
         "stt_model": stt if stt in STT_IDS else "auto",
+        **({"caption": custom} if custom else {}),
     }
 
 
 def public_options() -> Dict[str, Any]:
     return {
         "caption_styles": CAPTION_STYLES, "layouts": LAYOUTS, "languages": LANGUAGES, "resolutions": RESOLUTIONS, "stt_models": STT_MODELS,
+        "caption_options": {"fields": CAPTION_FIELDS, "animations": {
+            "pop": "pop", "single": "pop", "box": "highlight", "karaoke": "karaoke", "minimal": "static",
+        }},
         "limits": {"daily": DAILY_LIMIT, "max_upload_mb": MAX_UPLOAD_MB, "max_source_minutes": MAX_SOURCE_MINUTES,
                    "max_clips": MAX_CLIPS, "retention_hours": RETENTION_HOURS},
         "source_domains": SOURCE_DOMAINS,
