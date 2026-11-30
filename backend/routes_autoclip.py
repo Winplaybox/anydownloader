@@ -22,6 +22,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import tempfile
@@ -41,6 +42,8 @@ except (ModuleNotFoundError, ImportError):  # pragma: no cover
     from autoclip import __version__, byo, config, media, models, speech, store  # type: ignore
     from autoclip.worker import inline_worker  # type: ignore
     from security.zero_trust import authenticate_admin, client_ip, rate_limit  # type: ignore
+
+logger = logging.getLogger(__name__)
 
 NO_STORE = {"Cache-Control": "no-store"}
 _UPLOAD_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".3gp", ".ts", ".flv"}
@@ -158,11 +161,20 @@ async def create_job(request: Request) -> Response:
                 raw.update(json.loads(raw["settings"]))
             except (ValueError, TypeError):
                 pass
-        if isinstance(raw.get("caption"), str):
+        caption = raw.get("caption")
+        if isinstance(caption, str):
             try:
-                raw["caption"] = json.loads(raw["caption"])
+                decoded_caption = json.loads(caption)
             except ValueError:
                 raw.pop("caption")
+                logger.warning("Ignoring upload caption: malformed JSON (length=%d)", len(caption))
+            else:
+                if isinstance(decoded_caption, dict):
+                    raw["caption"] = decoded_caption
+                else:
+                    raw.pop("caption")
+                    logger.warning("Ignoring upload caption: expected object, got %s (length=%d)",
+                                   type(decoded_caption).__name__, len(caption))
         upload = form.get("file")
         url = (raw.get("url") or "").strip()
     else:
