@@ -42,19 +42,23 @@ def test_normalize_custom_caption_settings():
     assert "caption" not in config.clean_settings({"caption": {"font": "font,injection", "size": 140.5}})
 
 
-@pytest.mark.parametrize(("caption", "expected"), [
-    ('{"size":96}', {"size": 96}),
-    ('{"size":', None),
-    ("[96]", None),
+@pytest.mark.parametrize(("caption", "expected", "warning"), [
+    ('{"size":96}', {"size": 96}, None),
+    ('{"size":"private-caption"', None, "malformed JSON"),
+    ('["private-caption"]', None, "expected object, got list"),
+    ("null", None, "expected object, got NoneType"),
 ])
-def test_multipart_caption_json(client, caption, expected):
-    response = client.post("/api/autoclip/jobs", headers=ORIGIN,
-                           files={"file": ("talk.mp4", b"\0" * 20000, "video/mp4")},
-                           data={"caption": caption})
+def test_multipart_caption_json(client, caption, expected, warning, caplog):
+    with caplog.at_level("WARNING", logger="backend.routes_autoclip"):
+        response = client.post("/api/autoclip/jobs", headers=ORIGIN,
+                               files={"file": ("talk.mp4", b"\0" * 20000, "video/mp4")},
+                               data={"caption": caption})
     assert response.status_code == 201, response.text
     job = store.get(response.json()["job"]["id"])
     assert job["settings"].get("caption") == expected
     store.request_cancel(job["id"])
+    logged = [record.getMessage() for record in caplog.records if record.name == "backend.routes_autoclip"]
+    assert logged == ([f"Ignoring upload caption: {warning} (length={len(caption)})"] if warning else [])
 
 
 @pytest.mark.parametrize(("text", "lang"), [("नमस्ते दुनिया", "hi"), ("வணக்கம் உலகம்", "ta")])
