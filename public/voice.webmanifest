@@ -1,0 +1,33 @@
+{
+  "name": "OVD Voice - Voice to Text with AI",
+  "short_name": "OVD Voice",
+  "description": "Record and transcribe speech to text, then summarize or translate it in one click.",
+  "id": "/voice-to-text",
+  "start_url": "/voice-to-text?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0A0A0A",
+  "theme_color": "#0A0A0A",
+  "categories": ["productivity", "utilities", "education"],
+  "icons": [
+    { "src": "/voice-icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/voice-icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/voice-icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Record", "url": "/voice-to-text", "icons": [{ "src": "/voice-icon-192.png", "sizes": "192x192" }] },
+    { "name": "Upload a file", "url": "/audio-to-text", "icons": [{ "src": "/voice-icon-192.png", "sizes": "192x192" }] },
+    { "name": "Paste a link", "url": "/instagram-reel-to-text", "icons": [{ "src": "/voice-icon-192.png", "sizes": "192x192" }] }
+  ],
+  "share_target": {
+    "action": "/voice-share",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [{ "name": "file", "accept": ["audio/*", "video/*", ".opus", ".ogg", ".oga", ".m4a", ".mp3", ".amr"] }]
+    }
+  }
+}

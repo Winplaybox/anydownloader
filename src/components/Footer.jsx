@@ -12,6 +12,11 @@ const COLS = [
     ['Instagram Reels', '/instagram-reels-downloader'], ['YouTube Subscribe Link', '/youtube-subscribe-link-generator'],
     ['AI Video Editor', '/ai-video-editor'], ['Chrome Extension', '/extension'],
   ] },
+  { title: 'Transcribe', links: [
+    ['Voice to Text', '/voice-to-text'], ['MP3 to Text', '/mp3-to-text'], ['Video to Text', '/video-to-text'],
+    ['Instagram Reel to Text', '/instagram-reel-to-text'], ['YouTube to Text', '/youtube-to-text'],
+    ['Meeting Transcription', '/meeting-transcription'], ['WhatsApp Voice to Text', '/whatsapp-voice-to-text'],
+  ] },
   { title: 'Company', links: [
     ['Blog and guides', '/blog'], ['Updates', '/updates'], ['Contact', '/contact'],
     ['Terms of Service', '/terms'], ['Privacy Policy', '/privacy'], ['DMCA and security', '/dmca'],
@@ -21,7 +26,7 @@ const COLS = [
 export default function Footer() {
   return (
     <footer className="mt-16 border-t border-[var(--border)] bg-[var(--surface)]" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12 grid gap-10 md:grid-cols-[1.3fr_repeat(3,1fr)]">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12 grid gap-10 md:grid-cols-[1.3fr_repeat(4,1fr)]">
         <div>
           <Link to="/" className="inline-flex items-center gap-2" aria-label="OVD home">
             <span className="w-9 h-9 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] grid place-items-center font-extrabold text-lg" style={{ fontFamily: 'var(--font-display)' }}>o</span>

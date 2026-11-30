@@ -20,6 +20,8 @@ import SignUpPage from './pages/SignUpPage.jsx';
 import PaymentSuccessPage from './pages/PaymentSuccessPage.jsx';
 import YouTubeSubscribeLinkPage from './pages/YouTubeSubscribeLinkPage.jsx';
 import AdminDashboardPage from './pages/AdminDashboardPage.jsx';
+import TranscribePage from './pages/TranscribePage.jsx';
+import { TRANSCRIBE_TOOLS, TRANSCRIBE_REDIRECTS } from './data/transcribeTools.js';
 import { TOOL_ROUTES, TOOL_REDIRECTS } from './data/toolRoutes.js';
 import { initAttribution } from './utils/attribution.js';
 
@@ -50,6 +52,9 @@ export default function App() {
             <Route path="/" element={<HomePage />} />
             {TOOL_ROUTES.map((r) => <Route key={r.path} path={r.path} element={<ToolPage route={r} />} />)}
             {Object.entries(TOOL_REDIRECTS).map(([from, to]) => <Route key={from} path={from} element={<Navigate to={to} replace />} />)}
+
+            {TRANSCRIBE_TOOLS.map((t) => <Route key={t.path} path={t.path} element={<TranscribePage tool={t} />} />)}
+            {Object.entries(TRANSCRIBE_REDIRECTS).map(([from, to]) => <Route key={from} path={from} element={<Navigate to={to} replace />} />)}
 
             <Route path="/ai-video-editor" element={<VideoEditorPage />} />
             <Route path="/pricing" element={<PricingPage />} />

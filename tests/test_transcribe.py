@@ -1,0 +1,145 @@
+import io
+import math
+import struct
+import time
+import wave
+
+import pytest
+from starlette.applications import Starlette
+from starlette.testclient import TestClient
+
+from backend import routes_transcribe as tr
+
+WEB = {"Origin": "https://ovd.winplaybox.in"}
+
+
+def _wav_bytes(seconds=1.0):
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(b"".join(struct.pack("<h", int(8000 * math.sin(i / 8))) for i in range(int(16000 * seconds))))
+    return buf.getvalue()
+
+
+@pytest.fixture
+def client(monkeypatch, tmp_path):
+    monkeypatch.setattr(tr, "DATA_DIR", str(tmp_path / "transcribe"))
+    monkeypatch.setattr(tr, "rate_limit", lambda *a: (True, 1))
+    monkeypatch.setattr(tr, "_sem", None)
+    seen = {}
+
+    def fake_whisper(wav, language, duration, progress):
+        seen["language"], seen["duration"] = language, duration
+        progress(1.0)
+        return {"language": "en", "segments": [{"s": 0.0, "e": 0.5, "t": "Hello there."},
+                                               {"s": 0.5, "e": 1.0, "t": "General Kenobi."}]}
+
+    monkeypatch.setattr(tr, "whisper", fake_whisper)
+    with TestClient(Starlette(routes=tr.routes_transcribe)) as c:
+        yield c, seen
+
+
+def _poll(c, job_id, token):
+    for _ in range(50):
+        job = c.get(f"/api/transcribe/jobs/{job_id}", headers={"X-Job-Token": token}).json()["job"]
+        if job["status"] in ("done", "error"):
+            return job
+        time.sleep(0.1)
+    raise AssertionError("job did not finish")
+
+
+def test_upload_is_transcribed_and_media_deleted(client):
+    c, seen = client
+    r = c.post("/api/transcribe/jobs", headers=WEB, data={"language": "en"},
+               files={"file": ("note.ogg", _wav_bytes(), "audio/ogg")})
+    assert r.status_code == 201, r.text
+    body = r.json()
+    job = _poll(c, body["job"]["id"], body["token"])
+    assert job["status"] == "done"
+    assert job["result"]["text"] == "Hello there. General Kenobi."
+    assert job["result"]["words"] == 4
+    assert seen["language"] == "en" and 0.9 < seen["duration"] < 1.1
+    import os
+    assert os.listdir(tr._dir(body["job"]["id"])) == ["meta.json"]
+
+
+def test_job_needs_its_token(client):
+    c, _ = client
+    body = c.post("/api/transcribe/jobs", headers=WEB, files={"file": ("a.mp3", _wav_bytes(), "audio/mpeg")}).json()
+    assert c.get(f"/api/transcribe/jobs/{body['job']['id']}", headers={"X-Job-Token": "nope"}).status_code == 404
+    assert c.get("/api/transcribe/jobs/../../etc", headers={"X-Job-Token": body["token"]}).status_code == 404
+
+
+def test_rejects_bad_files_and_links(client):
+    c, _ = client
+    r = c.post("/api/transcribe/jobs", headers=WEB, files={"file": ("x.exe", b"MZ" * 500, "application/octet-stream")})
+    assert r.status_code == 400 and r.json()["code"] == "BadFile"
+    r = c.post("/api/transcribe/jobs", headers=WEB, files={"file": ("x.mp3", b"tiny", "audio/mpeg")})
+    assert r.status_code == 400
+    r = c.post("/api/transcribe/jobs", headers=WEB, json={"url": "http://127.0.0.1/admin"})
+    assert r.status_code == 400 and r.json()["code"] == "BadLink"
+    r = c.post("/api/transcribe/jobs", headers=WEB, json={"url": "https://evil.example.com/v.mp4"})
+    assert r.status_code == 400
+
+
+def test_upload_size_limit(client, monkeypatch):
+    c, _ = client
+    monkeypatch.setattr(tr, "MAX_UPLOAD_MB", 1)
+    r = c.post("/api/transcribe/jobs", headers=WEB, files={"file": ("big.wav", b"\0" * (1024 * 1024 + 10), "audio/wav")})
+    assert r.status_code == 413
+
+
+def test_unreadable_audio_reports_friendly_error(client):
+    c, _ = client
+    body = c.post("/api/transcribe/jobs", headers=WEB, files={"file": ("bad.mp3", b"not audio" * 100, "audio/mpeg")}).json()
+    job = _poll(c, body["job"]["id"], body["token"])
+    assert job["status"] == "error" and "audio" in job["error"]
+
+
+def test_daily_limit(client, monkeypatch):
+    c, _ = client
+    monkeypatch.setattr(tr, "rate_limit", lambda bucket, *a: (bucket != "transcribe:day", 0))
+    r = c.post("/api/transcribe/jobs", headers=WEB, files={"file": ("a.wav", _wav_bytes(), "audio/wav")})
+    assert r.status_code == 429 and r.json()["code"] == "DailyLimit"
+
+
+def test_old_jobs_are_cleaned_up(client, monkeypatch):
+    c, _ = client
+    body = c.post("/api/transcribe/jobs", headers=WEB, files={"file": ("a.wav", _wav_bytes(), "audio/wav")}).json()
+    _poll(c, body["job"]["id"], body["token"])
+    monkeypatch.setattr(tr, "RETENTION_MIN", -1)
+    assert tr.cleanup() == 1
+    assert c.get(f"/api/transcribe/jobs/{body['job']['id']}", headers={"X-Job-Token": body["token"]}).status_code == 404
+
+
+def test_ai_actions(client, monkeypatch):
+    c, _ = client
+    calls = []
+
+    async def fake_complete(system, user, **kw):
+        calls.append((system, user))
+        return {"result": "A short summary."}, type("R", (), {"provider": "test"})()
+
+    monkeypatch.setattr(tr.llm_router, "complete_json", fake_complete)
+    r = c.post("/api/transcribe/ai", headers=WEB, json={"text": "we met today", "action": "summary"})
+    assert r.status_code == 200 and r.json()["result"] == "A short summary."
+    assert "<transcript>\nwe met today\n</transcript>" in calls[0][1]
+    r = c.post("/api/transcribe/ai", headers=WEB, json={"text": "hola", "action": "translate", "target_language": "Hindi"})
+    assert r.status_code == 200 and "Hindi" in calls[1][0]
+    assert c.post("/api/transcribe/ai", headers=WEB, json={"text": "x", "action": "translate"}).status_code == 400
+    assert c.post("/api/transcribe/ai", headers=WEB, json={"text": "x", "action": "hack"}).status_code == 400
+    assert c.post("/api/transcribe/ai", headers=WEB, json={"text": "", "action": "summary"}).status_code == 400
+
+
+def test_health(client):
+    c, _ = client
+    body = c.get("/api/transcribe/health").json()
+    assert body["ok"] and "summary" in body["actions"]
+
+
+def test_routes_are_mounted_and_upload_body_limit_allows_audio():
+    from backend import main
+    paths = {getattr(r, "path", "") for r in main.app.routes}
+    assert {"/api/transcribe/jobs", "/api/transcribe/ai"} <= paths

@@ -103,6 +103,7 @@ try:
     from backend.routes_auth import routes_auth
     from backend.routes_payments import payments_routes
     from backend.routes_autoclip import routes_autoclip, startup as _autoclip_startup
+    from backend.routes_transcribe import routes_transcribe
 except (ModuleNotFoundError, ImportError):
     from security.zero_trust import ZeroTrustMiddleware, cors_kwargs, issue_token_endpoint, legacy_verify
     from security.zero_trust import (authenticate_admin as _zt_authenticate_admin, admin_locked as _zt_admin_locked,
@@ -117,6 +118,7 @@ except (ModuleNotFoundError, ImportError):
     from routes_auth import routes_auth
     from routes_payments import payments_routes
     from routes_autoclip import routes_autoclip, startup as _autoclip_startup
+    from routes_transcribe import routes_transcribe  # type: ignore
 
 # Security & Origin Configuration
 ALLOWED_ORIGINS = [
@@ -4434,7 +4436,7 @@ routes = [
 ]
 
 
-routes = routes_autoclip + routes_admin_ops + routes_v2 + routes_analytics + routes_studio + routes_autopilot + routes_editor + routes_temp_media + routes_auth + payments_routes + routes
+routes = routes_autoclip + routes_transcribe + routes_admin_ops + routes_v2 + routes_analytics + routes_studio + routes_autopilot + routes_editor + routes_temp_media + routes_auth + payments_routes + routes
 
 # Order = outermost first: CORS -> Zero-Trust guard -> origin/extension gate
 middleware = [
