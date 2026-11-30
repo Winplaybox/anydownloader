@@ -3,8 +3,8 @@ import re
 
 import pytest
 
-from backend.autoclip import config
-from backend.autoclip.tests.test_autoclip import client  # noqa: F401
+from backend.autoclip import clipper, config, store
+from backend.autoclip.tests.test_autoclip import ORIGIN, client  # noqa: F401
 from backend.services.video_editor.captions import build_ass
 
 
@@ -40,6 +40,40 @@ def test_normalize_custom_caption_settings():
     assert config.clean_settings({"caption": custom})["caption"] == expected
     assert "caption" not in config.clean_settings({"caption_style": "none", "caption": custom})
     assert "caption" not in config.clean_settings({"caption": {"font": "font,injection", "size": 140.5}})
+
+
+@pytest.mark.parametrize(("caption", "expected"), [
+    ('{"size":96}', {"size": 96}),
+    ('{"size":', None),
+    ("[96]", None),
+])
+def test_multipart_caption_json(client, caption, expected):
+    response = client.post("/api/autoclip/jobs", headers=ORIGIN,
+                           files={"file": ("talk.mp4", b"\0" * 20000, "video/mp4")},
+                           data={"caption": caption})
+    assert response.status_code == 201, response.text
+    job = store.get(response.json()["job"]["id"])
+    assert job["settings"].get("caption") == expected
+    store.request_cancel(job["id"])
+
+
+@pytest.mark.parametrize(("text", "lang"), [("नमस्ते दुनिया", "hi"), ("வணக்கம் உலகம்", "ta")])
+def test_selected_latin_font_falls_back_to_transcript_script(text, lang):
+    for detected_lang in ("en", lang):
+        for choice in ("inter", "auto"):
+            assert clipper._caption_font(choice, [{"w": text}], detected_lang) == config.FONT_BY_LANG[lang]
+    assert clipper._caption_font("inter", WORDS, "en") == config.DEFAULT_FONT
+
+
+def test_title_case_keeps_contractions():
+    words = [{"w": "DON'T STOP", "s": 0.1, "e": 0.4}]
+    assert "Don't Stop" in render("minimal", {"casing": "title"}, words)
+
+
+def test_compressed_pop_animates_from_the_compressed_scale():
+    text = "M" * 20
+    doc = render("pop", {"animation": "pop", "size": 140}, [{"w": text, "s": 0.1, "e": 0.4}])
+    assert rf"{{\fscx30\t(0,90,\fscx34\fscy112)\t(90,180,\fscx31\fscy104)}}{text}" in doc
 
 
 @pytest.mark.parametrize(("animation", "tag", "count"), [

@@ -158,6 +158,11 @@ async def create_job(request: Request) -> Response:
                 raw.update(json.loads(raw["settings"]))
             except (ValueError, TypeError):
                 pass
+        if isinstance(raw.get("caption"), str):
+            try:
+                raw["caption"] = json.loads(raw["caption"])
+            except ValueError:
+                raw.pop("caption")
         upload = form.get("file")
         url = (raw.get("url") or "").strip()
     else:

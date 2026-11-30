@@ -199,7 +199,8 @@ def _custom_captions(doc, words, style, font, accent, unit, cy, vertical, option
         "minimal": (64, 9, 52, "static", 0, 3, 0x40),
     }[style]
     animation = options.get("animation", animation)
-    transform = {"as-is": str, "upper": str.upper, "lower": str.lower, "title": str.title}.get(
+    transform = {"as-is": str, "upper": str.upper, "lower": str.lower,
+                 "title": lambda text: re.sub(r"\S+", lambda word: word[0].capitalize(), text)}.get(
         options.get("casing"), str if style == "minimal" else _upper)
     size = max(1, int(options.get("size", size) * unit))
     margin_lr = int(90 * unit) if style == "minimal" else 60
@@ -254,9 +255,15 @@ def _custom_captions(doc, words, style, font, accent, unit, cy, vertical, option
             doc.event(start, end, "CapBox", pos + (box_text if box_text is not None else text), layer=0)
         doc.event(start, end, "Cap", pos + text)
 
-    def word_text(text):
-        scale = min(100, int(100 * width / max(1, estimated_width(text)) / (1.12 if animation == "pop" else 1)))
-        return rf"{{\fscx{scale}}}{text}{{\fscx100}}" if scale < 100 else text
+    def word_text(text, pop=False):
+        scale = max(1, min(100, int(100 * width / max(1, estimated_width(text)) / (1.12 if animation == "pop" else 1))))
+        tags = rf"\fscx{scale}" if scale < 100 else ""
+        if pop:
+            tags += (rf"\t(0,90,\fscx{round(scale * 1.12)}\fscy112)"
+                     rf"\t(90,180,\fscx{round(scale * 1.04)}\fscy104)")
+        if not tags:
+            return text
+        return rf"{{{tags}}}{text}{{\fscx100\fscy100}}" if pop else rf"{{{tags}}}{text}{{\fscx100}}"
 
     for i, group in enumerate(groups):
         start, end = group[0][0]["s"], group[-1][0]["e"]
@@ -278,11 +285,11 @@ def _custom_captions(doc, words, style, font, accent, unit, cy, vertical, option
         for j, (word, _) in enumerate(group):
             after = group[j + 1][0]["s"] if j + 1 < len(group) else end
             visible = texts[:j + 1] if animation == "build-up" else texts
-            pop = r"{\t(0,90,\fscx112\fscy112)\t(90,180,\fscx104\fscy104)}" if animation == "pop" else ""
-            rest = r"{\fscx100\fscy100}" if pop else ""
-            box_text = " ".join(pop + text + rest if k == j else text for k, text in enumerate(visible))
+            if animation == "pop":
+                visible[j] = word_text(group[j][1], pop=True)
+            box_text = " ".join(visible)
             text = " ".join(
-                rf"{{\c{active}}}" + pop + value + rest + rf"{{\c{foreground}}}" if k == j else value
+                rf"{{\c{active}}}" + value + rf"{{\c{foreground}}}" if k == j else value
                 for k, value in enumerate(visible))
             event(word["s"], after, text, box_text)
 
