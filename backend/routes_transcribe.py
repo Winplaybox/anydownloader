@@ -331,6 +331,9 @@ def _run(job_id: str) -> None:
                 _update(job_id, stage="downloading", progress=5)
                 try:
                     src = _download_media_url(job["media_url"], workdir)
+                    with open(src, "rb") as f:
+                        if f.read(7) == b"#EXTM3U":  # HLS playlist, not a media file: let yt-dlp fetch the segments
+                            src = None
                 except UserError:
                     src = None
             if not src:
