@@ -19,13 +19,15 @@ const AI = [
 const loadHistory = () => { try { return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]'); } catch { return []; } };
 const saveHistory = (h) => { try { localStorage.setItem(HISTORY_KEY, JSON.stringify(h.slice(0, 30))); } catch { /* quota */ } };
 
-function findMediaUrl(node, depth = 0) {
-  if (!node || depth > 6 || typeof node !== 'object') return '';
-  if (Array.isArray(node)) { for (const n of node) { const u = findMediaUrl(n, depth + 1); if (u) return u; } return ''; }
-  const u = node.downloadUrl || node.url;
-  if (node.kind === 'video' && node.hasAudio !== false && typeof u === 'string' && u.startsWith('https://')) return u;
-  for (const v of Object.values(node)) { const r = findMediaUrl(v, depth + 1); if (r) return r; }
-  return '';
+// Our resolver returns signed variant tokens (served via /api/download?token=); the server turns them back into the CDN file.
+function findMedia(node, depth = 0) {
+  if (!node || depth > 6 || typeof node !== 'object') return null;
+  if (Array.isArray(node)) { for (const n of node) { const m = findMedia(n, depth + 1); if (m) return m; } return null; }
+  const pick = (v) => (/^https:\/\//.test(v?.downloadUrl || '') ? { mediaUrl: v.downloadUrl } : v?.token ? { mediaToken: v.token } : null);
+  const variant = (node.videos || []).find((v) => v && v.hasAudio !== false && !v.needsMerge) || (node.audios || [])[0];
+  if (variant) return pick(variant);
+  for (const v of Object.values(node)) { const m = findMedia(v, depth + 1); if (m) return m; }
+  return null;
 }
 
 function Btn({ onClick, icon: Icon, children, primary, disabled, title }) {
@@ -96,12 +98,12 @@ export default function TranscribeTool({ mode = 'record', accept, placeholder })
     setError(''); setResult(null); setBusy({ stage: 'preparing', progress: 2 });
     try {
       // Social posts: get the direct media file from our fast downloader first, so the server skips yt-dlp.
-      let mediaUrl = '';
+      let media = null;
       if (RESOLVE_FIRST.test(url)) {
         const r = await resolveMedia(url).catch(() => null);
-        mediaUrl = findMediaUrl(r?.data);
+        media = findMedia(r?.data);
       }
-      const { job, token } = await startLink(url, language, mediaUrl);
+      const { job, token } = await startLink(url, language, media);
       finish(await pollJob(job.id, token, { onProgress: track }), url);
     } catch (e) { setBusy(null); setError(e.message); }
   };

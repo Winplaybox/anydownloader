@@ -1,7 +1,7 @@
 """/api/transcribe - OVD Voice: speech/audio/video -> text, plus one-click AI actions. Isolated module.
 
   GET  /api/transcribe/health
-  POST /api/transcribe/jobs          multipart(file, language) | JSON {url, media_url?, language}
+  POST /api/transcribe/jobs          multipart(file, language) | JSON {url, media_url?|media_token?, language}
   GET  /api/transcribe/jobs/{id}     X-Job-Token
   POST /api/transcribe/ai            JSON {text, action, target_language?}
 
@@ -239,6 +239,18 @@ def _download_link(url: str, workdir: str, progress: Callable[[float], None]) ->
     return {"path": path, "title": (info.get("title") or "")[:200], "duration": dur}
 
 
+def _media_from_token(token: Any) -> str:
+    """Signed variant token from our resolver (`/api/download?token=`) -> its upstream CDN URL."""
+    if not token or not isinstance(token, str) or len(token) > 8000:
+        return ""
+    try:
+        from backend.utils.security import verify_download_token
+    except (ModuleNotFoundError, ImportError):  # pragma: no cover
+        from utils.security import verify_download_token  # type: ignore
+    data = verify_download_token(token) or {}
+    return str(data.get("variant_url") or "")
+
+
 def _download_media_url(media_url: str, workdir: str) -> str:
     """Fallback for links our resolver already turned into a public CDN file (Instagram, TikTok...)."""
     import httpx
@@ -427,7 +439,7 @@ async def create_job(request: Request) -> Response:
             url = media.check_url(str(body.get("url") or ""))
         except media.SourceError as e:
             return _err(400, "BadLink", str(e))
-        media_url = str(body.get("media_url") or "").strip()[:4000]
+        media_url = str(body.get("media_url") or "").strip()[:4000] or _media_from_token(body.get("media_token"))
         if media_url and not media_url.startswith("https://"):
             media_url = ""
 
