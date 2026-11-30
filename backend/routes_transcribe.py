@@ -314,13 +314,16 @@ def _run(job_id: str) -> None:
         title = job.get("name") or ""
         src = job.get("source_path")
         if job.get("source_kind") == "url":
-            try:
+            src = None
+            if job.get("media_url"):  # direct CDN file from our resolver: fastest path, skips yt-dlp extraction
+                _update(job_id, stage="downloading", progress=5)
+                try:
+                    src = _download_media_url(job["media_url"], workdir)
+                except UserError:
+                    src = None
+            if not src:
                 got = _download_link(job["url"], workdir, stage("downloading", 2, 28))
                 src, title = got["path"], got["title"] or title
-            except UserError:
-                if not job.get("media_url"):
-                    raise
-                src = _download_media_url(job["media_url"], workdir)
         wav = os.path.join(workdir, "audio.wav")
         _update(job_id, stage="extracting", progress=32)
         try:
