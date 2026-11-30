@@ -336,6 +336,11 @@ def _run(job_id: str) -> None:
                             src = None
                 except UserError:
                     src = None
+                if not src:  # don't let yt-dlp's file lookup pick up a rejected/partial resolver download
+                    try:
+                        os.remove(os.path.join(workdir, "source.media"))
+                    except OSError:
+                        pass
             if not src:
                 got = _download_link(job["url"], workdir, stage("downloading", 2, 28))
                 src, title = got["path"], got["title"] or title
