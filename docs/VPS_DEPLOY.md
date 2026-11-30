@@ -197,6 +197,8 @@ sudo -u '<worker-user>' env PATH='<worker-service-PATH>' /usr/bin/python3 \
 The preflight needs no key or URLs. It reports whether `deno --version` or
 `node --version` runs; check that the version is supported by your yt-dlp release.
 Then run the [worker smoke test](../pc-worker/README.md#rollout-smoke-test) once
-for an authorized public YouTube video and once for an authorized public
-Instagram reel. It fetches a real signed file and verifies that changing its
-64-hex signature returns HTTP 403.
+in its default read-only mode. If real downloads are approved, rerun with
+`--allow-write` once for an authorized public YouTube video and once for an
+authorized public Instagram reel. Each run fetches a real signed file and
+verifies that changing its 64-hex signature returns HTTP 403. Do not use
+`--busy` against the public proxy; it is only for loopback workers.

@@ -61,20 +61,26 @@ On the VPS, first run `smoke_test.py --check-js-runtime-only` with the
 [worker service user and PATH](../docs/VPS_DEPLOY.md#11-ovd-download-worker-youtube-and-instagram).
 This preflight checks that Deno or Node runs and needs no worker key or URLs.
 
-After an approved rollout, export `WORKER_KEY` from your secret store, then
-run through the public proxy with a small video you are permitted to download:
+After an approved rollout, run the read-only checks through the public proxy:
 
 ```sh
-python3 pc-worker/smoke_test.py --base-url https://worker.winplaybox.in --media-url '<test video URL>'
+python3 pc-worker/smoke_test.py --base-url https://worker.winplaybox.in
 ```
 
-`WORKER_URL` and `WORKER_TEST_MEDIA_URL` can replace the URL flags. The script
-exits nonzero if health, authentication, the signed file fetch, or signature
-rejection fails. It does not print the key or signed URL. With an otherwise
-idle worker and a test video that takes long enough for two requests to
-overlap, add `--busy` to require one 200 and one 429.
+The default needs no key or media URL. It checks health, unauthenticated
+download rejection (401), and invalid file signature rejection (403).
 
-On an isolated loopback worker running the source URL guard, add `--ssrf`
-to require HTTP 400 for the loopback, link-local metadata, and decimal
+For an approved real download, export `WORKER_KEY` from your secret store, and
+add `--allow-write --media-url '<test video URL>'` with a small video you are
+permitted to download. This creates a media file, occupies the worker's
+download slot, and checks the signed file fetch and tampered signature. The
+script exits nonzero on failure and does not print the key or signed URL.
+`WORKER_URL` and `WORKER_TEST_MEDIA_URL` can replace the respective URL flags.
+
+`--busy` and `--ssrf` both require `--allow-write` and a loopback base URL
+(`localhost`, `127.0.0.0/8`, or `::1`). On an otherwise idle local worker,
+`--busy` uses a test video slow enough for two requests to overlap and expects
+one 200 and one 429. On an isolated worker running the source URL guard,
+`--ssrf` expects HTTP 400 for the loopback, link-local metadata, and decimal
 loopback test URLs. Stub yt-dlp in this environment so no real download or
 metadata request can be made if the guard is missing.
