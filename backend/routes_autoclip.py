@@ -2,6 +2,7 @@
 
 Browser (frontend on GitHub Pages / *.winplaybox.in):
   GET  /api/autoclip/health
+  POST /api/autoclip/feedback
   GET  /api/autoclip/options
   GET  /api/autoclip/caption-fonts/{id}
   POST /api/autoclip/jobs                         multipart(file, settings...) | JSON {url, settings}
@@ -36,10 +37,12 @@ from starlette.routing import Route
 
 try:
     from backend.autoclip import __version__, byo, config, media, models, speech, store
+    from backend.autoclip.feedback import submit_feedback
     from backend.autoclip.worker import inline_worker
     from backend.security.zero_trust import authenticate_admin, client_ip, rate_limit
 except (ModuleNotFoundError, ImportError):  # pragma: no cover
     from autoclip import __version__, byo, config, media, models, speech, store  # type: ignore
+    from autoclip.feedback import submit_feedback  # type: ignore
     from autoclip.worker import inline_worker  # type: ignore
     from security.zero_trust import authenticate_admin, client_ip, rate_limit  # type: ignore
 
@@ -507,6 +510,7 @@ async def startup() -> None:
 _P = "/api/autoclip"
 routes_autoclip = [
     Route(f"{_P}/health", health, methods=["GET"]),
+    Route(f"{_P}/feedback", submit_feedback, methods=["POST"]),
     Route(f"{_P}/options", options, methods=["GET"]),
     Route(f"{_P}/caption-fonts/{{id}}", caption_font, methods=["GET"]),
     Route(f"{_P}/jobs", create_job, methods=["POST"]),

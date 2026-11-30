@@ -13,6 +13,10 @@ mounted at `/api/autoclip/*`.
 | Data | `AUTOCLIP_DATA_DIR` (default `$JOBS_DIR/autoclip`): own SQLite DB + job folders |
 | Tests | `python -m pytest backend/autoclip/tests -q` |
 
+### Product feedback
+
+`POST /api/autoclip/feedback` creates a public issue in `Winplaybox/AutoClip-AI`, independently of the clip worker. On the API host, set `GITHUB_ISSUES_TOKEN` to a fine-grained GitHub token scoped to that repository with Issues: Read and write. Ensure the repository has the labels `feedback`, `bug`, `idea`, and `other`. When no token is set the route returns 503, and no submission is stored. Use the shared rate-limit store in production; the endpoint permits five attempts per IP per hour and at most 50 issue requests per day. Optional email is public if supplied; the form does not send files or media.
+
 Shared infra it reuses (read-only): `llm_router` (Gemini via the existing `GEMINI_API_KEY`, Groq/OpenRouter
 fallback), the faster-whisper model of the AI Video Editor, the editor's ASS caption styles + fonts,
 ffmpeg helpers, `zero_trust` rate limits and admin auth. Turn it off with `AUTOCLIP_ENABLED=0`.
