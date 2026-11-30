@@ -220,6 +220,11 @@ export default function Header() {
           <nav aria-label="Main" className="hidden lg:flex items-center gap-1">
             <Menu_ label="Downloaders" items={PLATFORMS} active={onPlatform} />
             <Menu_ label="Tools" items={TOOLS} active={onTool} />
+            <NavLink to="/voice-to-text" className={linkCls}>
+              <AudioLines className="w-4 h-4" />
+              <span>Voice to Text</span>
+              <span className="px-1.5 py-0.5 rounded text-[10px] font-black uppercase bg-[var(--accent-bg)] text-[var(--accent)]">New</span>
+            </NavLink>
             <NavLink to="/pricing" className={linkCls}>
               <Crown className="w-4 h-4 text-amber-500" />
               <span>Plans</span>
