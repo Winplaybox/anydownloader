@@ -11,6 +11,12 @@ async function json(res) {
   return body;
 }
 
+const UNAVAILABLE = 'Transcription is being updated on our server. Please try again in a few minutes.';
+function jobOf(body) {
+  if (!body?.job?.id) throw Object.assign(new Error(UNAVAILABLE), { code: 'Unavailable' });
+  return body;
+}
+
 export async function startUpload(file, language, onUpload) {
   const fd = new FormData();
   fd.append('language', language || 'auto');
@@ -20,23 +26,23 @@ export async function startUpload(file, language, onUpload) {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${BACKEND_BASE}/api/transcribe/jobs`);
     xhr.upload.onprogress = (e) => { if (e.lengthComputable && onUpload) onUpload(e.loaded / e.total); };
-    xhr.onload = () => json(new Response(xhr.responseText, { status: xhr.status })).then(resolve, reject);
+    xhr.onload = () => json(new Response(xhr.responseText, { status: xhr.status })).then(jobOf).then(resolve, reject);
     xhr.onerror = () => reject(new Error('Upload failed. Check your connection and try again.'));
     xhr.send(fd);
   });
 }
 
 export async function startLink(url, language, mediaUrl) {
-  return json(await fetch(`${BACKEND_BASE}/api/transcribe/jobs`, {
+  return jobOf(await json(await fetch(`${BACKEND_BASE}/api/transcribe/jobs`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ url, language: language || 'auto', media_url: mediaUrl || undefined }),
-  }));
+  })));
 }
 
 export async function pollJob(id, token, { onProgress, signal } = {}) {
   for (;;) {
     if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
-    const { job } = await json(await fetch(`${BACKEND_BASE}/api/transcribe/jobs/${id}`, { headers: { 'X-Job-Token': token }, signal }));
+    const { job } = jobOf(await json(await fetch(`${BACKEND_BASE}/api/transcribe/jobs/${id}`, { headers: { 'X-Job-Token': token }, signal })));
     onProgress?.(job);
     if (job.status === 'done') return job.result;
     if (job.status === 'error') throw new Error(job.error);
@@ -49,5 +55,6 @@ export async function runAi(text, action, targetLanguage) {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text, action, target_language: targetLanguage || undefined }),
   }));
+  if (typeof body.result !== 'string') throw new Error(UNAVAILABLE);
   return body.result;
 }

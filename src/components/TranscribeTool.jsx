@@ -99,7 +99,7 @@ export default function TranscribeTool({ mode = 'record', accept, placeholder })
         ({ job, token } = await startLink(url, language));
         finish(await pollJob(job.id, token, { onProgress: track }), url);
       } catch (first) {
-        if (first.code === 'BadLink' || first.code === 'DailyLimit' || first.code === 'Busy') throw first;
+        if (first.code === 'BadLink' || first.code === 'Unavailable' || first.code === 'DailyLimit' || first.code === 'Busy') throw first;
         // Our downloader often reaches posts yt-dlp can't (Instagram, TikTok): retry with its direct media file.
         const r = await resolveMedia(url).catch(() => null);
         const mediaUrl = findMediaUrl(r?.data);
