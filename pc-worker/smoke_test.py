@@ -2,6 +2,7 @@
 
 import argparse
 import http.client
+import ipaddress
 import json
 import os
 import re
@@ -24,13 +25,24 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def is_loopback(host):
+    if host == "localhost":
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if isinstance(address, ipaddress.IPv4Address):
+        return address.is_loopback
+    return address == ipaddress.IPv6Address("::1")
+
+
 def endpoint(value):
     parts = urlsplit(value)
     _ = parts.port
-    loopback = parts.hostname in ("localhost", "127.0.0.1", "::1")
     if (
         not parts.hostname or parts.username is not None or parts.password is not None
-        or parts.fragment or (parts.scheme != "https" and not (loopback and parts.scheme == "http"))
+        or parts.fragment or (parts.scheme != "https" and not (parts.scheme == "http" and is_loopback(parts.hostname)))
     ):
         raise CheckFailed("worker and file endpoints must use HTTPS, or HTTP on loopback")
     return parts
@@ -127,21 +139,25 @@ def check_js_runtime():
     raise CheckFailed("no working Deno or Node on PATH; run under the worker service's user and PATH")
 
 
-def smoke(base_url, media_url, key, height, timeout, busy, ssrf):
+def smoke(base_url, media_url, key, height, timeout, busy, ssrf, *, allow_write=False):
     base = endpoint(base_url)
     if base.query:
         raise CheckFailed("base URL must not contain a query string")
-    if ssrf and base.hostname not in ("127.0.0.1", "::1", "localhost"):
-        raise CheckFailed("--ssrf is only for an isolated test worker on loopback")
+    for enabled, flag in ((busy, "--busy"), (ssrf, "--ssrf")):
+        if enabled and not is_loopback(base.hostname):
+            raise CheckFailed(f"{flag} is only for an isolated test worker on loopback")
+        if enabled and not allow_write:
+            raise CheckFailed(f"{flag} requires --allow-write")
+    if allow_write and (not media_url or not key):
+        raise CheckFailed("--allow-write requires --media-url/WORKER_TEST_MEDIA_URL and WORKER_KEY")
     download_url = f"{base_url}/download"
-    payload = {"url": media_url, "kind": "video", "height": height}
     with request(f"{base_url}/health", timeout) as response:
         expect_status(response, 200, "/health")
         if json_object(response, "/health").get("ok") is not True:
             raise CheckFailed("/health: expected ok=true")
     print("PASS /health: 200 JSON")
 
-    with request(download_url, timeout, payload) as response:
+    with request(download_url, timeout, {}) as response:
         expect_status(response, 401, "unauthenticated /download")
     print("PASS unauthenticated /download: 401")
 
@@ -150,6 +166,11 @@ def smoke(base_url, media_url, key, height, timeout, busy, ssrf):
         expect_status(response, 403, "signed file route with invalid signature")
     print("PASS signed file route rejects invalid signature: 403")
 
+    if not allow_write:
+        print("SKIP download and signed-file checks that require --allow-write")
+        return
+
+    payload = {"url": media_url, "kind": "video", "height": height}
     with request(download_url, timeout, payload, key) as response:
         expect_status(response, 200, "authenticated /download")
         result = json_object(response, "/download")
@@ -184,8 +205,12 @@ def main():
     parser.add_argument("--media-url", default=os.environ.get("WORKER_TEST_MEDIA_URL"))
     parser.add_argument("--height", type=int, default=1080)
     parser.add_argument("--timeout", type=int, default=300, help="network timeout in seconds")
-    parser.add_argument("--busy", action="store_true", help="send two concurrent download requests")
-    parser.add_argument("--ssrf", action="store_true", help="check source rejection on an isolated loopback worker")
+    parser.add_argument("--allow-write", action="store_true",
+                        help="run a real download and verify its signed file (requires media URL and WORKER_KEY)")
+    parser.add_argument("--busy", action="store_true",
+                        help="send two concurrent download requests (requires loopback and --allow-write)")
+    parser.add_argument("--ssrf", action="store_true",
+                        help="check source rejection on an isolated loopback worker (requires --allow-write)")
     parser.add_argument("--check-js-runtime-only", action="store_true",
                         help="check Deno or Node; run under the worker service's user and PATH")
     args = parser.parse_args()
@@ -198,12 +223,15 @@ def main():
         return 0
 
     key = os.environ.get("WORKER_KEY", "").strip()
-    if not args.base_url or not args.media_url or not key:
-        parser.error("provide --base-url/WORKER_URL, --media-url/WORKER_TEST_MEDIA_URL, and WORKER_KEY")
+    if not args.base_url:
+        parser.error("provide --base-url or WORKER_URL")
     if args.height <= 0 or args.timeout <= 0:
         parser.error("--height and --timeout must be positive")
     try:
-        smoke(args.base_url.strip().rstrip("/"), args.media_url.strip(), key, args.height, args.timeout, args.busy, args.ssrf)
+        smoke(
+            args.base_url.strip().rstrip("/"), (args.media_url or "").strip(), key,
+            args.height, args.timeout, args.busy, args.ssrf, allow_write=args.allow_write,
+        )
     except CheckFailed as exc:
         print(f"FAIL {exc}", file=sys.stderr)
         return 1
