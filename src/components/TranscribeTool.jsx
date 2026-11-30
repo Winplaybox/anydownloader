@@ -99,7 +99,7 @@ export default function TranscribeTool({ mode = 'record', accept, placeholder })
     try {
       // Social posts: get the direct media file from our fast downloader first, so the server skips yt-dlp.
       let media = null;
-      if (RESOLVE_FIRST.test(url)) {
+      if (RESOLVE_FIRST.test(url) && !/\/video\/\d+/.test(url)) { // indexed X posts: let yt-dlp pick the exact video
         const r = await resolveMedia(url).catch(() => null);
         media = findMedia(r?.data);
       }
