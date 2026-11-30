@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 import subprocess
 import threading
+import unicodedata
+from collections import Counter
 from typing import Any, Callable, Dict, List, Optional
 
 from . import config, media, reframe
@@ -12,6 +14,30 @@ try:
     from backend.services.video_editor import captions as _cap
 except (ModuleNotFoundError, ImportError):  # pragma: no cover
     from services.video_editor import captions as _cap  # type: ignore
+
+
+_LANG_BY_SCRIPT = {
+    "DEVANAGARI": "hi", "GUJARATI": "gu", "BENGALI": "bn", "TAMIL": "ta",
+    "TELUGU": "te", "KANNADA": "kn", "MALAYALAM": "ml", "GURMUKHI": "pa",
+    "ARABIC": "ar", "THAI": "th", "HEBREW": "he", "SINHALA": "si",
+    "HIRAGANA": "ja", "KATAKANA": "ja", "HANGUL": "ko", "CJK": "zh",
+}
+
+
+def _caption_font(choice: Optional[str], words: List[Dict[str, Any]], lang: str) -> str:
+    auto = config.FONT_BY_LANG.get(lang, config.DEFAULT_FONT)
+    if choice is None:
+        return auto
+    entry = config.CAPTION_FONTS.get(choice)
+    scripts = Counter(
+        unicodedata.name(char, "").partition(" ")[0]
+        for word in words for char in word["w"] if char.isalpha()
+    )
+    script = max(_LANG_BY_SCRIPT, key=lambda name: scripts[name])
+    if scripts[script]:
+        detected = lang if lang in ("ja", "ko", "zh") and script == "CJK" else _LANG_BY_SCRIPT[script]
+        return config.FONT_BY_LANG[detected]
+    return entry[1] if entry else config.DEFAULT_FONT if scripts["LATIN"] else auto
 
 
 def output_size(resolution: int) -> tuple[int, int]:
@@ -48,11 +74,13 @@ def render_clip(*, src: str, info: Dict[str, Any], clip: Dict[str, Any], words: 
 
     frame = reframe.decide(src, info, s, e, settings["layout"])
     cw = clip_words(words, s, e)
-    font = config.FONT_BY_LANG.get((lang or "").split("-")[0], config.DEFAULT_FONT)
+    language = (lang or "").split("-")[0]
+    font = config.FONT_BY_LANG.get(language, config.DEFAULT_FONT)
+    custom = settings.get("caption") or {}
+    caption_font = _caption_font(custom.get("font"), cw, language)
     hook = _hook_lines(clip["hook"]) if settings.get("hook") and clip.get("hook") else None
-    doc = _cap.build_ass(words=cw, style=settings["caption_style"], width=out_w, height=out_h, font=font,
-                         accent=settings["accent"], hook=hook, duration=dur, overlay_font=config.DEFAULT_FONT
-                         if font == config.DEFAULT_FONT else font)
+    doc = _cap.build_ass(words=cw, style=settings["caption_style"], width=out_w, height=out_h, font=caption_font,
+                         accent=settings["accent"], hook=hook, duration=dur, overlay_font=font, overrides=custom)
     with open(ass, "w", encoding="utf-8") as f:
         f.write(doc)
 

@@ -6,6 +6,7 @@ Input words are dicts {w, s, e, brk} on the final video timeline (seconds);
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any, Dict, List, Optional
 
 PUNCT_END = (",", ".", "!", "?", "।", "|", ";", ":", "…", "؟", "،")
@@ -94,7 +95,7 @@ class _Doc:
 def build_ass(*, words: List[Dict[str, Any]], style: str, width: int, height: int, font: str,
               accent: str = "#FFE500", hook: Optional[Dict[str, str]] = None,
               end_card: Optional[Dict[str, str]] = None, duration: float = 0.0,
-              overlay_font: Optional[str] = None) -> str:
+              overlay_font: Optional[str] = None, overrides: Optional[Dict[str, Any]] = None) -> str:
     vertical = height / max(1, width) > 1.3
     unit = (width / 1080.0) if vertical else (height / 1080.0) * 0.82
     cx = width // 2
@@ -124,6 +125,9 @@ def build_ass(*, words: List[Dict[str, Any]], style: str, width: int, height: in
         return doc.render()
 
     words = mark_breaks(sorted(words, key=lambda x: x["s"]))
+    if overrides and set(overrides) - {"font"}:
+        _custom_captions(doc, words, style, font, accent, unit, cy, vertical, overrides)
+        return doc.render()
     pos = rf"{{\an5\pos({cx},{cy})}}"
 
     def hold_end(chs: List[List[Dict[str, Any]]], i: int) -> float:
@@ -184,6 +188,110 @@ def build_ass(*, words: List[Dict[str, Any]], style: str, width: int, height: in
             doc.event(ch[0]["s"], hold_end(chs, ci), "Cap",
                       r"{\fad(120,120)}" + " ".join(esc(x["w"]) for x in ch))
     return doc.render()
+
+
+def _custom_captions(doc, words, style, font, accent, unit, cy, vertical, options):
+    size, max_words, max_chars, animation, outline, shadow, shadow_alpha = {
+        "pop": (86, 3, 20, "pop", 7, 3, 0x70),
+        "single": (116, 1, 20, "pop", 8, 4, 0x60),
+        "box": (70, 4, 26, "highlight", 0, 0, 0),
+        "karaoke": (80, 4, 26, "karaoke", 7, 3, 0x70),
+        "minimal": (64, 9, 52, "static", 0, 3, 0x40),
+    }[style]
+    animation = options.get("animation", animation)
+    transform = {"as-is": str, "upper": str.upper, "lower": str.lower,
+                 "title": lambda text: re.sub(r"\S+", lambda word: word[0].capitalize(), text)}.get(
+        options.get("casing"), str if style == "minimal" else _upper)
+    size = max(1, int(options.get("size", size) * unit))
+    margin_lr = int(90 * unit) if style == "minimal" else 60
+    width = max(1, doc.w - 2 * margin_lr)
+    max_words = options.get("max_words", max_words)
+    foreground = ass_color(options.get("text_color", "#FFFFFF"))
+    active = ass_color(options.get("highlight_color", accent))
+    outline_color = ass_color(options.get("outline_color", "#000000"))
+    shadow_color = ass_color(options.get("shadow_color", "#000000"), shadow_alpha if "shadow_color" not in options else 0)
+    opacity = options.get("box_opacity", 81 if style == "box" else 100 if "box_color" in options else 0)
+    anchor = options.get("position")
+    margin = options.get("margin")
+    align = {"top": 8, "middle": 5, "bottom": 2}.get(anchor, 2 if style == "minimal" else 5)
+    default_margin = (25 if vertical else 8) if style == "minimal" and not anchor else (0 if anchor == "middle" else 8)
+    offset = round(doc.h * (default_margin if margin is None else margin) / 100)
+    y = {8: offset, 2: doc.h - offset, 5: cy if not anchor else doc.h // 2}.get(align)
+    if align == 5 and margin is not None:
+        y = min(doc.h - size, y + offset)
+    pos = rf"{{\an{align}\pos({doc.w // 2},{y})}}"
+    doc.style("Cap", font, size, active if animation == "karaoke" else foreground, foreground, outline_color,
+              shadow_color, 1, options.get("outline_width", outline) * unit,
+              options.get("shadow_depth", shadow) * unit, align=align, margin_lr=margin_lr)
+    if opacity:
+        clear = ass_color("#000000", 255)
+        box = ass_color(options.get("box_color", "#000000"), round(255 * (100 - opacity) / 100))
+        doc.style("CapBox", font, size, clear, clear, box, clear, 3, 16 * unit, 0, align=align, margin_lr=margin_lr)
+
+    def estimated_width(text):
+        return sum(0 if unicodedata.combining(c) else 1 if unicodedata.east_asian_width(c) in ("F", "W")
+                   or c in "MW@%" else 0.33 if c.isspace() or c in "ilI.,!'" else 0.72 for c in text) * size
+
+    def fits(text):
+        return estimated_width(text) * (1.12 if animation == "pop" else 1) <= width
+
+    groups, group = [], []
+    for word in words:
+        text = esc(transform(word["w"]))
+        combined = " ".join([*(item[1] for item in group), text])
+        if group and (len(group) >= max_words or not fits(combined) or
+                      (not {"size", "max_words"} & options.keys() and len(combined) > max_chars)):
+            groups.append(group)
+            group = []
+        group.append((word, text))
+        if word["brk"]:
+            groups.append(group)
+            group = []
+    if group:
+        groups.append(group)
+
+    def event(start, end, text, box_text=None):
+        if opacity:
+            doc.event(start, end, "CapBox", pos + (box_text if box_text is not None else text), layer=0)
+        doc.event(start, end, "Cap", pos + text)
+
+    def word_text(text, pop=False):
+        scale = max(1, min(100, int(100 * width / max(1, estimated_width(text)) / (1.12 if animation == "pop" else 1))))
+        tags = rf"\fscx{scale}" if scale < 100 else ""
+        if pop:
+            tags += (rf"\t(0,90,\fscx{round(scale * 1.12)}\fscy112)"
+                     rf"\t(90,180,\fscx{round(scale * 1.04)}\fscy104)")
+        if not tags:
+            return text
+        return rf"{{{tags}}}{text}{{\fscx100\fscy100}}" if pop else rf"{{{tags}}}{text}{{\fscx100}}"
+
+    for i, group in enumerate(groups):
+        start, end = group[0][0]["s"], group[-1][0]["e"]
+        next_start = groups[i + 1][0][0]["s"] if i + 1 < len(groups) else end + 0.4
+        end = min(next_start, end + 0.12) if next_start - end >= 0.35 else next_start
+        texts = [word_text(text) for _, text in group]
+        if animation == "static":
+            text = " ".join(texts)
+            event(start, end, (r"{\fad(120,120)}" if style == "minimal" else "") + text)
+            continue
+        if animation == "karaoke":
+            parts = []
+            for j, (word, _) in enumerate(group):
+                after = group[j + 1][0]["s"] if j + 1 < len(group) else word["e"]
+                duration = max(1, round((after - word["s"]) * 100))
+                parts.append(rf"{{\kf{duration}}}{texts[j]}")
+            event(start, end, " ".join(parts), " ".join(texts))
+            continue
+        for j, (word, _) in enumerate(group):
+            after = group[j + 1][0]["s"] if j + 1 < len(group) else end
+            visible = texts[:j + 1] if animation == "build-up" else texts
+            if animation == "pop":
+                visible[j] = word_text(group[j][1], pop=True)
+            box_text = " ".join(visible)
+            text = " ".join(
+                rf"{{\c{active}}}" + value + rf"{{\c{foreground}}}" if k == j else value
+                for k, value in enumerate(visible))
+            event(word["s"], after, text, box_text)
 
 
 def words_from_lines(placed: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
