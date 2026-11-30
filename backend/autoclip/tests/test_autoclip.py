@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import time
+import wave
 
 _TMP = tempfile.mkdtemp(prefix="autoclip_test_")
 os.environ["AUTOCLIP_DATA_DIR"] = _TMP
@@ -84,6 +85,18 @@ def test_origin_rules():
     assert config.origin_allowed("https://clip.winplaybox.in")
     assert not config.origin_allowed("https://winplaybox.in.evil.com")
     assert not config.origin_allowed("https://evil.github.io")
+
+
+def test_whisper_decodes_worker_wav(tmp_path):
+    from faster_whisper.audio import decode_audio
+
+    path = tmp_path / "audio16k.wav"
+    samples = 16000
+    with wave.open(str(path), "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        wav.writeframes(b"\0\0" * samples)
+
+    assert decode_audio(str(path)).shape == (samples,)
 
 
 # --------------------------------------------------------------------------- #
