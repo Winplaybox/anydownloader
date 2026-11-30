@@ -1,0 +1,53 @@
+import { BACKEND_BASE } from './resolveMedia.js';
+
+async function json(res) {
+  let body = {};
+  try { body = await res.json(); } catch { /* non-JSON error page */ }
+  if (!res.ok || body.ok === false) {
+    const err = new Error(body.error || (res.status === 413 ? 'That file is too large.' : `Server error (${res.status}). Please try again.`));
+    err.code = body.code;
+    throw err;
+  }
+  return body;
+}
+
+export async function startUpload(file, language, onUpload) {
+  const fd = new FormData();
+  fd.append('language', language || 'auto');
+  fd.append('file', file, file.name || 'recording.webm');
+  // XHR (not fetch) so we can show upload progress on slow mobile networks.
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${BACKEND_BASE}/api/transcribe/jobs`);
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable && onUpload) onUpload(e.loaded / e.total); };
+    xhr.onload = () => json(new Response(xhr.responseText, { status: xhr.status })).then(resolve, reject);
+    xhr.onerror = () => reject(new Error('Upload failed. Check your connection and try again.'));
+    xhr.send(fd);
+  });
+}
+
+export async function startLink(url, language, mediaUrl) {
+  return json(await fetch(`${BACKEND_BASE}/api/transcribe/jobs`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url, language: language || 'auto', media_url: mediaUrl || undefined }),
+  }));
+}
+
+export async function pollJob(id, token, { onProgress, signal } = {}) {
+  for (;;) {
+    if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
+    const { job } = await json(await fetch(`${BACKEND_BASE}/api/transcribe/jobs/${id}`, { headers: { 'X-Job-Token': token }, signal }));
+    onProgress?.(job);
+    if (job.status === 'done') return job.result;
+    if (job.status === 'error') throw new Error(job.error);
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+}
+
+export async function runAi(text, action, targetLanguage) {
+  const body = await json(await fetch(`${BACKEND_BASE}/api/transcribe/ai`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, action, target_language: targetLanguage || undefined }),
+  }));
+  return body.result;
+}

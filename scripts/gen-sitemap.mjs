@@ -1,11 +1,13 @@
 // Writes sitemap.xml + public/sitemap.xml from the route table. Canonical-duplicate routes are excluded.
 import fs from 'fs';
 import { TOOL_ROUTES } from '../src/data/toolRoutes.js';
+import { TRANSCRIBE_TOOLS } from '../src/data/transcribeTools.js';
 const SITE = 'https://ovd.winplaybox.in';
 const today = new Date().toISOString().slice(0, 10);
 const urls = [
   ['/', 1.0, 'daily'],
   ...TOOL_ROUTES.filter((r) => !r.canonical).map((r) => [r.path, 0.9, 'weekly']),
+  ...TRANSCRIBE_TOOLS.map((t) => [t.path, 0.9, 'weekly']),
   ['/youtube-subscribe-link-generator', 0.9, 'weekly'],
   ['/ai-video-editor', 0.8, 'weekly'],
   ['/extension', 0.6, 'monthly'],

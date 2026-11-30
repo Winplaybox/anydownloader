@@ -1,5 +1,6 @@
 import { pagesConfig } from '../data/pagesConfig.js';
 import { TOOL_ROUTES } from '../data/toolRoutes.js';
+import { TRANSCRIBE_TOOLS } from '../data/transcribeTools.js';
 
 export const SITE = 'https://ovd.winplaybox.in';
 
@@ -54,6 +55,8 @@ export function getPageMeta(pathname) {
       cfg,
     };
   }
+  const voice = TRANSCRIBE_TOOLS.find((t) => t.path === clean);
+  if (voice) return { title: `${voice.title} | OVD`, description: clip(voice.intro), canonical: SITE + voice.path };
   if (Object.hasOwn(STATIC_META, clean)) return { ...STATIC_META[clean], canonical: SITE + clean };
   return {
     title: 'Page not found | OVD',

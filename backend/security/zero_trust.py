@@ -420,6 +420,8 @@ class ZeroTrustMiddleware(BaseHTTPMiddleware):
                 max_body = (int(os.environ.get("EDITOR_MAX_UPLOAD_MB", "100")) + 1) * 1024 * 1024
             if path == "/api/autoclip/jobs":  # AutoClip uploads; the route enforces AUTOCLIP_MAX_UPLOAD_MB
                 max_body = (int(os.environ.get("AUTOCLIP_MAX_UPLOAD_MB", "500")) + 1) * 1024 * 1024
+            if path == "/api/transcribe/jobs":  # OVD Voice uploads; the route enforces TRANSCRIBE_MAX_UPLOAD_MB
+                max_body = (int(os.environ.get("TRANSCRIBE_MAX_UPLOAD_MB", "200")) + 1) * 1024 * 1024
             if path.startswith("/api/autoclip/workers/jobs/") and path.endswith("/artifact"):  # worker-key auth in route
                 max_body = 2 * 1024 * 1024 * 1024
             if cl and cl.isdigit() and int(cl) > max_body:

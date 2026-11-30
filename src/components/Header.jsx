@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { BellPlus, ChevronDown, Menu, Moon, Newspaper, Sun, Wand2, X, Crown, Sparkles, User, LogIn, LogOut, Mail, Gift, Shield } from 'lucide-react';
+import { AudioLines, BellPlus, ChevronDown, Menu, Moon, Newspaper, Sun, Wand2, X, Crown, Sparkles, User, LogIn, LogOut, Mail, Gift, Shield } from 'lucide-react';
 import {
   TwitterXIcon, YoutubeIcon, FacebookIcon, InstagramIcon, TiktokIcon, PinterestIcon, RedditIcon, ThreadsIcon, GlobeIcon, ChromeIcon,
 } from './BrandIcons.jsx';
@@ -22,6 +22,7 @@ const PLATFORMS = [
 ];
 
 const TOOLS = [
+  { label: 'Voice to Text (AI)', to: '/voice-to-text', icon: AudioLines },
   { label: 'YouTube Subscribe Link', to: '/youtube-subscribe-link-generator', icon: BellPlus },
   { label: 'AI Video Editor', to: '/ai-video-editor', icon: Wand2 },
   { label: 'Chrome Extension', to: '/extension', icon: ChromeIcon },
