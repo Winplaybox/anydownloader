@@ -64,7 +64,7 @@ export default function TranscribeTool({ mode = 'record', accept, placeholder })
   const fileInput = useRef(null);
   const resultRef = useRef(null);
 
-  useEffect(() => { setTab(mode); }, [mode]);
+  useEffect(() => { setTab(mode); setError(''); }, [mode]);
   useEffect(() => {
     if (!rec) return undefined;
     const t = setInterval(() => setElapsed((Date.now() - rec.start) / 1000), 250);
@@ -203,7 +203,7 @@ export default function TranscribeTool({ mode = 'record', accept, placeholder })
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div role="tablist" className="inline-flex p-1 rounded-xl bg-[var(--bg-alt)]">
             {tabs.map(([id, label, Icon]) => (
-              <button key={id} role="tab" type="button" aria-selected={tab === id} onClick={() => !rec && setTab(id)}
+              <button key={id} role="tab" type="button" aria-selected={tab === id} onClick={() => { if (!rec) { setTab(id); setError(''); } }}
                 className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-lg text-sm font-semibold cursor-pointer ${tab === id ? 'bg-[var(--surface)] text-[var(--text)] shadow-sm' : 'text-[var(--text-muted)]'}`}>
                 <Icon className="w-4 h-4" />{label}
               </button>
