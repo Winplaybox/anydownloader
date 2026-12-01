@@ -21,6 +21,8 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 import numpy as np
 
+from backend.services.auth_service import refund_credit_for_job
+
 from . import captions as cap
 from . import planner, render, transcribe, tts
 from .options import LANG_BY_ID
@@ -343,6 +345,19 @@ async def _run(job: Dict[str, Any], src_path: str,
 def _stage(job: Dict[str, Any], stage: str, progress: int) -> None:
     label = dict(STAGES).get(stage, stage)
     _update(job, stage=stage, stage_label=label, progress=progress)
+
+
+def refund_fallback_script(job: Dict[str, Any]) -> None:
+    if job.get("status") != "done" or (job.get("result") or {}).get("llm") != planner.FALLBACK_SCRIPT_SOURCE:
+        return
+    billing = job.get("billing") or {}
+    cost = billing.get("script_cost", 0)
+    entity_id = billing.get("entity_id")
+    if not cost or not entity_id:
+        return
+    identity = ({"authenticated": True, "user_id": entity_id} if billing.get("entity_type") == "user"
+                else {"is_guest": True, "guest_id": entity_id})
+    refund_credit_for_job(identity, amount=cost, job_id=job["id"], reason="Fallback script; AI scriptwriting not used")
 
 
 async def _process(job: Dict[str, Any], src_path: str) -> None:

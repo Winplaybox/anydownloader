@@ -11,7 +11,7 @@ from starlette.testclient import TestClient
 
 from backend.main import app
 from backend import routes_editor
-from backend.services.llm_router import LLMError
+from backend.services.llm_router import LLMError, LLMResult
 from backend.services.video_editor import captions, options, pipeline, planner
 
 ORIGIN = {"Origin": "https://ovd.winplaybox.in"}
@@ -104,6 +104,14 @@ class TestPlanner(unittest.TestCase):
 
 
 class TestPlannerFallback(unittest.IsolatedAsyncioTestCase):
+    async def test_unusable_provider_script_is_marked_as_fallback(self):
+        with patch.object(planner.llm_router, "complete_json_vision", return_value=(
+                {"lines": []}, LLMResult("", "provider", "model", 10))):
+            plan = await planner.plan_script(frames=[], frame_times=[], brief="Studio lighting", channel="",
+                lang="en-us", caption_script="native", duration=15, transcript="", mode="ai_mix")
+        self.assertEqual(plan["llm"], "fallback:script_builder")
+        self.assertEqual(plan["lines"][0]["tts"], "Studio lighting")
+
     async def test_short_clips_render_without_fallback_voiceover(self):
         with tempfile.TemporaryDirectory() as work_dir, patch.object(pipeline, "WORK_DIR", work_dir), \
                 patch.object(planner.llm_router, "complete_json_vision", side_effect=LLMError("all providers failed")), \

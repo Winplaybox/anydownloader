@@ -15,9 +15,9 @@ import re
 from typing import Any, Dict, List, Optional
 
 try:
-    from backend.services.llm_router import LLMResult, llm_router
+    from backend.services.llm_router import llm_router
 except (ModuleNotFoundError, ImportError):  # pragma: no cover
-    from services.llm_router import LLMResult, llm_router  # type: ignore
+    from services.llm_router import llm_router  # type: ignore
 
 from .options import LANG_BY_ID
 
@@ -26,6 +26,7 @@ log = logging.getLogger(__name__)
 URL_RE = re.compile(r"https?://[^\s<>\"')\]]+", re.I)
 TAGS_MAX = 500
 MIN_FALLBACK_VOICEOVER_SECONDS = 2.5
+FALLBACK_SCRIPT_SOURCE = "fallback:script_builder"
 
 
 class PlanError(Exception):
@@ -233,11 +234,13 @@ async def plan_script(*, frames: List[bytes], frame_times: List[float], brief: s
         log.warning("AI script LLM provider failed, using fallback script builder: %s", e)
         obj = _fallback_script(brief=brief, channel=channel, lang=lang, caption_script=caption_script,
                                duration=duration, transcript=transcript, mode=mode, user_script=user_script)
-        res = LLMResult("", "fallback", "script_builder", 10)
+        source = FALLBACK_SCRIPT_SOURCE
+    else:
+        source = f"{res.provider}:{res.model}"
 
     try:
         need_lines = mode != "original" and (
-            res.provider != "fallback" or duration > MIN_FALLBACK_VOICEOVER_SECONDS)
+            source != FALLBACK_SCRIPT_SOURCE or duration > MIN_FALLBACK_VOICEOVER_SECONDS)
         out = validate_script(obj, duration, need_lines=need_lines)
     except Exception as e:
         log.warning("Script validation failed on LLM output, building robust fallback: %s", e)
@@ -245,8 +248,9 @@ async def plan_script(*, frames: List[bytes], frame_times: List[float], brief: s
                                         duration=duration, transcript=transcript, mode=mode, user_script=user_script)
         out = validate_script(fallback_obj, duration, need_lines=(
             mode != "original" and duration > MIN_FALLBACK_VOICEOVER_SECONDS))
+        source = FALLBACK_SCRIPT_SOURCE
 
-    out["llm"] = f"{res.provider}:{res.model}"
+    out["llm"] = source
     return out
 
 
