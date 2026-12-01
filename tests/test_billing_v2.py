@@ -60,6 +60,22 @@ def test_mock_checkout_confirmation_works_with_origin_middleware(account, monkey
     assert client.post(path).status_code == 404
 
 
+def test_existing_v2_subscription_blocks_legacy_recurring_checkout(account, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    ref = intent(account, "v2_mini_monthly")
+    assert checkout.apply(event(ref, "monthly"), mock=True)["ok"]
+    monkeypatch.setattr(auth, "resolve_request_identity", lambda _: account)
+    legacy = AsyncMock(return_value={"ok": True})
+    monkeypatch.setattr(dodo_service, "create_checkout_session", legacy)
+    client = TestClient(Starlette(routes=payments_routes))
+    for plan in ("plan1", "plan1_yearly"):
+        assert client.post("/api/payments/dodo/checkout", json={"plan_id": plan}).status_code == 400
+    legacy.assert_not_awaited()
+    assert client.post("/api/payments/dodo/checkout", json={"plan_id": "pack_100"}).status_code == 200
+    legacy.assert_awaited_once()
+
+
 def test_parallel_holds_and_refund_only_unspent_payment_credits(account):
     first, second = intent(account, "v2_pack_5"), intent(account, "v2_pack_5")
     checkout.apply(event(first, "first"), mock=True)
