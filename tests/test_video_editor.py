@@ -234,12 +234,14 @@ class TestEditorRoutes(unittest.TestCase):
         wd = patch.object(pipeline, "WORK_DIR", tempfile.mkdtemp(prefix="ed_test_"))
         wd.start()
         self.addCleanup(wd.stop)
-        self.client = TestClient(app, headers=ORIGIN)
+        self.client = TestClient(app, base_url="https://api.winplaybox.in", headers=ORIGIN)
         self.ip = f"10.9.{os.getpid() % 250}.{id(self) % 250}"
 
     def _post(self, data=None, files=True, ip=None):
         f = {"file": ("clip.mp4", b"\x00" * 2048, "video/mp4")} if files else None
         headers = {"X-Forwarded-For": ip or self.ip}
+        if files and "wpb_guest" not in self.client.cookies:
+            self.client.get("/api/auth/session", headers=headers)
         return self.client.post("/api/editor/jobs", data=data or _form(), files=f, headers=headers)
 
     def test_options(self):
