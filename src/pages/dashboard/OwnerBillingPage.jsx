@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, NavLink, useParams } from 'react-router-dom';
 import { amount, billingRequest, button, card, date, field, secondary } from '../../components/billing/api.js';
+import useSessionRevision from '../../components/billing/useSessionRevision.js';
 
 const tabs = { plans: 'Plans & prices', users: 'Users & credit grants', payments: 'Payments', voices: 'Voices', audit: 'Audit' };
 const newOffer = { id: '', name: '', cadence: 'monthly', active: true, price_inr_minor: 0, price_usd_minor: 0,
@@ -34,6 +35,10 @@ function OfferForm({ record, save }) {
 }
 
 export default function OwnerBillingPage() {
+  return <OwnerBillingSession key={useSessionRevision()} />;
+}
+
+function OwnerBillingSession() {
   const { tab = 'plans' } = useParams();
   const [state, setState] = useState({});
   const [search, setSearch] = useState('');
