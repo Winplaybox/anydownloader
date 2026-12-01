@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
 class CheckFailed(Exception):
@@ -53,8 +53,11 @@ def request(url, timeout, payload=None, key=None):
     if key is not None:
         headers["X-Worker-Key"] = key
     body = json.dumps(payload).encode() if payload is not None else None
+    handlers = [NoRedirect]
+    if is_loopback(urlsplit(url).hostname):
+        handlers.append(ProxyHandler({}))
     try:
-        return build_opener(NoRedirect).open(Request(url, data=body, headers=headers), timeout=timeout)
+        return build_opener(*handlers).open(Request(url, data=body, headers=headers), timeout=timeout)
     except HTTPError as response:
         return response
 
@@ -177,6 +180,8 @@ def smoke(base_url, media_url, key, height, timeout, busy, ssrf, *, allow_write=
     if set(result) != {"ok", "url"} or result["ok"] is not True or not isinstance(result["url"], str):
         raise CheckFailed("/download: expected exactly {ok: true, url: string}")
     signed_url = result["url"]
+    if (busy or ssrf) and not is_loopback(endpoint(signed_url).hostname):
+        raise CheckFailed("isolated smoke checks require a loopback signed file URL; check WORKER_PUBLIC_BASE_URL")
     tampered_url = tamper(signed_url)
     print("PASS authenticated /download: 200 {ok, url}")
 
