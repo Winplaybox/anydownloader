@@ -104,6 +104,22 @@ class TestPlanner(unittest.TestCase):
 
 
 class TestPlannerFallback(unittest.IsolatedAsyncioTestCase):
+    async def test_short_clips_render_without_fallback_voiceover(self):
+        with tempfile.TemporaryDirectory() as work_dir, patch.object(pipeline, "WORK_DIR", work_dir), \
+                patch.object(planner.llm_router, "complete_json_vision", side_effect=LLMError("all providers failed")), \
+                patch.object(planner, "plan_metadata", return_value={}), \
+                patch.object(pipeline.render, "probe", return_value={"duration": 2.5, "width": 480, "height": 480, "has_audio": False}), \
+                patch.object(pipeline.render, "extract_frames", return_value=[]), \
+                patch.object(pipeline.render, "render", return_value={"width": 480, "height": 480}) as render, \
+                patch.object(pipeline.render, "measure_loudness", return_value={}), \
+                patch.object(pipeline, "build_voiceover") as voiceover:
+            job = pipeline.new_job(_form(format="original", accent="#FFE500"), "test")
+            await pipeline._process(job, "clip.mp4")
+        voiceover.assert_not_called()
+        self.assertIsNone(render.call_args.kwargs["vo_path"])
+        self.assertIn("Voiceover was skipped", job["warnings"][0])
+        self.assertIn("anullsrc", pipeline.render._audio_chain("ai_replace", True, False)[0])
+
     async def test_all_providers_fail_and_script_fallback_returns_a_plan(self):
         with patch.object(planner.llm_router, "complete_json_vision", side_effect=LLMError("all providers failed")):
             plan = await planner.plan_script(frames=[], frame_times=[], brief="Studio lighting", channel="",

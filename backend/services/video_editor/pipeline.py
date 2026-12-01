@@ -389,7 +389,9 @@ async def _process(job: Dict[str, Any], src_path: str) -> None:
     vo_path = None
     spoken_lines: List[Dict[str, Any]] = []
     vo_meta: Dict[str, Any] = {}
-    if mode in ("ai_mix", "ai_replace"):
+    if mode in ("ai_mix", "ai_replace") and not plan["lines"]:
+        job["warnings"].append("Voiceover was skipped because the clip is too short for fallback narration.")
+    elif mode in ("ai_mix", "ai_replace"):
         _stage(job, "voiceover", 35)
         vo_path = os.path.join(d, "voiceover.wav")
         vo_meta = await build_voiceover(plan["lines"], s["voice"], lang, duration, vo_path)

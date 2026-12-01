@@ -25,6 +25,7 @@ log = logging.getLogger(__name__)
 
 URL_RE = re.compile(r"https?://[^\s<>\"')\]]+", re.I)
 TAGS_MAX = 500
+MIN_FALLBACK_VOICEOVER_SECONDS = 2.5
 
 
 class PlanError(Exception):
@@ -235,12 +236,15 @@ async def plan_script(*, frames: List[bytes], frame_times: List[float], brief: s
         res = LLMResult("", "fallback", "script_builder", 10)
 
     try:
-        out = validate_script(obj, duration, need_lines=(mode != "original"))
+        need_lines = mode != "original" and (
+            res.provider != "fallback" or duration > MIN_FALLBACK_VOICEOVER_SECONDS)
+        out = validate_script(obj, duration, need_lines=need_lines)
     except Exception as e:
         log.warning("Script validation failed on LLM output, building robust fallback: %s", e)
         fallback_obj = _fallback_script(brief=brief, channel=channel, lang=lang, caption_script=caption_script,
                                         duration=duration, transcript=transcript, mode=mode, user_script=user_script)
-        out = validate_script(fallback_obj, duration, need_lines=(mode != "original"))
+        out = validate_script(fallback_obj, duration, need_lines=(
+            mode != "original" and duration > MIN_FALLBACK_VOICEOVER_SECONDS))
 
     out["llm"] = f"{res.provider}:{res.model}"
     return out
