@@ -3,9 +3,7 @@ import Catalogue from '../components/billing/Catalogue.jsx';
 import { Link } from 'react-router-dom';
 import { Crown, Check, Zap, Sparkles, Shield, Loader2, ArrowRight, Video, Flame, Film, HelpCircle, Clock, Gift, RefreshCw, Globe2, CreditCard } from 'lucide-react';
 
-const BACKEND_BASE = typeof window !== 'undefined' && window.location.hostname === 'localhost'
-  ? 'http://localhost:8000'
-  : 'https://api.winplaybox.in';
+import { BACKEND_BASE, loadSession } from '../utils/session.js';
 
 export const CURRENCIES = [
   { code: 'INR', symbol: '₹', name: 'India (INR)', flag: '🇮🇳', rate: 1 },
@@ -411,20 +409,10 @@ export default function PricingPage() {
       try { setSession(JSON.parse(cached)); } catch {}
     }
 
-    const token = localStorage.getItem('wpb_token');
-    const guestId = localStorage.getItem('wpb_guest_id');
-    const headers = {};
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-    if (guestId) headers['x-guest-id'] = guestId;
-
-    fetch(`${BACKEND_BASE}/api/auth/session`, { credentials: 'include', headers })
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.ok && (d.identity || d.session)) {
-          const s = d.identity || d.session;
-          setSession(s);
-          localStorage.setItem('wpb_session_data', JSON.stringify(s));
-        }
+    loadSession()
+      .then((s) => {
+        setSession(s);
+        localStorage.setItem('wpb_session_data', JSON.stringify(s));
       })
       .catch(console.error);
   }, []);

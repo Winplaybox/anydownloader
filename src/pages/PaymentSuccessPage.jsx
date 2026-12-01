@@ -2,9 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { CheckCircle2, Crown, Sparkles, Wand2, ArrowRight, UserPlus, ShieldAlert, Check, RefreshCw, Zap } from 'lucide-react';
 
-const BACKEND_BASE = typeof window !== 'undefined' && window.location.hostname === 'localhost'
-  ? 'http://localhost:8000'
-  : 'https://api.winplaybox.in';
+import { loadSession } from '../utils/session.js';
 
 export default function PaymentSuccessPage() {
   const location = useLocation();
@@ -19,23 +17,10 @@ export default function PaymentSuccessPage() {
   useEffect(() => {
     async function refreshSession() {
       try {
-        const token = localStorage.getItem('wpb_token');
-        const guestId = localStorage.getItem('wpb_guest_id');
-        const headers = {};
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-        if (guestId) headers['x-guest-id'] = guestId;
-
-        const res = await fetch(`${BACKEND_BASE}/api/auth/session`, {
-          credentials: 'include',
-          headers
-        });
-        const data = await res.json();
-        if (data.ok && (data.identity || data.session)) {
-          const s = data.identity || data.session;
-          setSession(s);
-          localStorage.setItem('wpb_session_data', JSON.stringify(s));
-          window.dispatchEvent(new CustomEvent('session-updated', { detail: s }));
-        }
+        const s = await loadSession();
+        setSession(s);
+        localStorage.setItem('wpb_session_data', JSON.stringify(s));
+        window.dispatchEvent(new CustomEvent('session-updated', { detail: s }));
       } catch (err) {
         console.error('Session refresh notice:', err);
       } finally {

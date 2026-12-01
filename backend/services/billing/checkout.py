@@ -158,10 +158,17 @@ def apply(event, mock=False):
                  provider_customer=COALESCE(provider_customer,?) WHERE id=?""",
                          (sub, (data.get("customer") or {}).get("customer_id"), intent["id"]))
             next_billing_at = _iso_to_epoch(data.get("next_billing_date"))
+            prior = conn.execute("SELECT next_billing_at FROM subscriptions WHERE subscription_id=?", (sub,)).fetchone()
+            period_start = _iso_to_epoch(data.get("previous_billing_date"))
+            if period_start is None and prior:
+                period_start = prior["next_billing_at"]
+            if period_start is None and kind == "subscription.active":
+                period_start = 0
             updated = conn.execute("""INSERT INTO subscriptions (subscription_id,entity_type,entity_id,plan_id,status,next_billing_at,updated_at)
                VALUES (?,'user',?,?,?,?,?) ON CONFLICT(subscription_id) DO UPDATE SET status=excluded.status,
                next_billing_at=COALESCE(excluded.next_billing_at,subscriptions.next_billing_at),updated_at=excluded.updated_at
                WHERE excluded.updated_at>=subscriptions.updated_at""", (sub, user, offer["id"], status, next_billing_at, at))
-            if updated.rowcount and next_billing_at and offer["cadence"] == "monthly" and status in ("active", "past_due"):
-                credit_ledger.sync_monthly_expiry(conn, sub, next_billing_at, at)
+            if (updated.rowcount and next_billing_at and period_start is not None and period_start < next_billing_at
+                    and offer["cadence"] == "monthly" and status in ("active", "past_due")):
+                credit_ledger.sync_monthly_expiry(conn, sub, next_billing_at, period_start, at)
         return {"ok": True, "action": "noted"}

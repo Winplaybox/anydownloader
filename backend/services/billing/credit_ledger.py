@@ -36,11 +36,11 @@ def schedule(conn, user, payment, offer, now, next_billing_at=None):
             auth._change_balance(conn, "user", user, offer["credits"], "payment_grant", payment, "OVD v2 " + offer["name"])
 
 
-def sync_monthly_expiry(conn, subscription, next_billing_at, event_at):
+def sync_monthly_expiry(conn, subscription, next_billing_at, period_start, event_at):
     conn.execute("""UPDATE ovd_credit_lots SET ends_at=? WHERE state='active' AND starts_at<?
       AND id=(SELECT payment_id || ':0' FROM payment_grants WHERE subscription_id=?
-        AND status='granted' AND created_at<=? ORDER BY created_at DESC LIMIT 1)""",
-                 (next_billing_at, next_billing_at, subscription, event_at))
+        AND status='granted' AND created_at>=? AND created_at<=? ORDER BY created_at DESC LIMIT 1)""",
+                 (next_billing_at, next_billing_at, subscription, period_start, event_at))
 
 
 def refresh(conn, user, now=None):

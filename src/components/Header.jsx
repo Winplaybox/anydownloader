@@ -4,10 +4,7 @@ import { AudioLines, BellPlus, ChevronDown, Menu, Moon, Newspaper, Sun, Wand2, X
 import {
   TwitterXIcon, YoutubeIcon, FacebookIcon, InstagramIcon, TiktokIcon, PinterestIcon, RedditIcon, ThreadsIcon, GlobeIcon, ChromeIcon,
 } from './BrandIcons.jsx';
-
-const BACKEND_BASE = typeof window !== 'undefined' && window.location.hostname === 'localhost'
-  ? 'http://localhost:8000'
-  : 'https://api.winplaybox.in';
+import { BACKEND_BASE, loadSession } from '../utils/session.js';
 
 const PLATFORMS = [
   { label: 'YouTube', to: '/youtube-video-downloader', icon: YoutubeIcon },
@@ -166,35 +163,17 @@ export default function Header() {
   useEffect(() => {
     const controller = new AbortController();
     sessionRequest.current = controller;
-    async function loadSession() {
+    async function refreshSession() {
       try {
-        const token = localStorage.getItem('wpb_token');
-        const guestId = localStorage.getItem('wpb_guest_id');
-        const headers = {};
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-        if (guestId) headers['x-guest-id'] = guestId;
-
-        const res = await fetch(`${BACKEND_BASE}/api/auth/session`, {
-          credentials: 'include',
-          cache: 'no-store',
-          signal: controller.signal,
-          headers
-        });
-        const data = await res.json();
+        const s = await loadSession();
         if (controller.signal.aborted) return;
-        if (data.ok && (data.identity || data.session)) {
-          const s = data.identity || data.session;
-          setSession(s);
-          if (s.guest_id) {
-            localStorage.setItem('wpb_guest_id', s.guest_id);
-          }
-          localStorage.setItem('wpb_session_data', JSON.stringify(s));
-        }
+        setSession(s);
+        localStorage.setItem('wpb_session_data', JSON.stringify(s));
       } catch (e) {
         if (!controller.signal.aborted) console.warn('Session load notice:', e);
       }
     }
-    loadSession();
+    refreshSession();
     return () => controller.abort();
   }, [accountOpen]);
 

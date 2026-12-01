@@ -7,10 +7,8 @@ import {
 import UserAccountBar from '../components/UserAccountBar';
 import PricingModal from '../components/PricingModal';
 import useSessionRevision from '../components/billing/useSessionRevision.js';
+import { BACKEND_BASE, ensureSession } from '../utils/session.js';
 
-const BACKEND_BASE = typeof window !== 'undefined' && window.location.hostname === 'localhost'
-  ? 'http://localhost:8000'
-  : 'https://api.winplaybox.in';
 const API = `${BACKEND_BASE}/api/editor`;
 const JOB_KEY = 'ovd_editor_job';
 
@@ -46,6 +44,7 @@ function authHeaders() {
 }
 
 async function apiJson(path, opts = {}) {
+  await ensureSession();
   const r = await fetch(`${API}${path}`, {
     ...opts,
     credentials: 'include',
@@ -152,7 +151,6 @@ export default function VideoEditorPage() {
     apiJson('/options', { signal: controller.signal }).then(d => {
       if (controller.signal.aborted) return;
       const identity = d.identity;
-      if (identity?.guest_id) localStorage.setItem('wpb_guest_id', identity.guest_id);
       setSession(identity);
       setResolution(identity?.max_resolution || 480);
       setOpts(d);
@@ -219,9 +217,16 @@ export default function VideoEditorPage() {
   }
 
   // ---- submit -----------------------------------------------------------------------------------
-  function submit() {
+  async function submit() {
     if (!file || fileError) return;
     setSubmitting(true); setSubmitError(''); setUploadPct(0);
+    try {
+      await ensureSession();
+    } catch (e) {
+      setSubmitting(false);
+      setSubmitError(e.message);
+      return;
+    }
     const briefToSend = channel.trim() ? brief.replace(/\[Channel Name\]/gi, channel.trim()) : brief;
     const fd = new FormData();
     fd.append('file', file);

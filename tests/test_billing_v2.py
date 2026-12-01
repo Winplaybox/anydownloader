@@ -171,6 +171,38 @@ def test_monthly_expiry_matches_provider_billing_date(account, lifecycle_first):
     assert balance() == 0
 
 
+@pytest.mark.parametrize("lifecycle_first", [False, True])
+@pytest.mark.parametrize("reports_period_start", [False, True])
+def test_monthly_renewal_does_not_roll_over_credits(account, monkeypatch, lifecycle_first, reports_period_start):
+    from datetime import datetime, timezone
+
+    ref = intent(account, "v2_mini_monthly")
+    start = int(time.time())
+    boundary = start + 20 * 86400
+    following = boundary + 28 * 86400
+
+    def iso(ts):
+        return datetime.fromtimestamp(ts, timezone.utc).isoformat()
+
+    payment_fields = {"subscription_id": "sub_live", "total_amount": 4900, "currency": "INR"}
+    initial = event(ref, "monthly-initial", next_billing_date=iso(boundary), **payment_fields)
+    assert checkout.apply(initial)["action"] == "granted"
+    credits = balance()
+    assert credits > 0
+    monkeypatch.setattr(checkout.time, "time", lambda: boundary)
+    renewed = event(ref, None, "subscription.renewed", subscription_id="sub_live", next_billing_date=iso(following))
+    if reports_period_start:
+        renewed["data"]["previous_billing_date"] = iso(boundary)
+    paid = event(ref, "monthly-renewal", charge_type="renewal", **payment_fields)
+    for update in (renewed, paid, renewed, paid) if lifecycle_first else (paid, renewed, paid, renewed):
+        assert checkout.apply(update)["ok"]
+    with auth._connect() as conn:
+        assert [tuple(row) for row in conn.execute("SELECT ends_at, state FROM ovd_credit_lots ORDER BY starts_at")] == [
+            (boundary, "expired"), (following, "active"),
+        ]
+    assert balance() == credits
+
+
 def test_parallel_holds_and_refund_only_unspent_payment_credits(account):
     first, second = intent(account, "v2_pack_5"), intent(account, "v2_pack_5")
     checkout.apply(event(first, "first"), mock=True)
