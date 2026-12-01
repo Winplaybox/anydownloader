@@ -211,7 +211,7 @@ def _place(segs: List[np.ndarray], starts: List[float], gap: float, pack: bool) 
 
 
 async def build_voiceover(lines: List[Dict[str, Any]], voice: str, lang: str, duration: float,
-                          out_wav: str) -> Dict[str, Any]:
+                          out_wav: str, *, preserve_final_cta: bool) -> Dict[str, Any]:
     limit = duration - 0.5
     speed = 1.05
     engines = set()
@@ -238,9 +238,8 @@ async def build_voiceover(lines: List[Dict[str, Any]], voice: str, lang: str, du
             speed = new_speed
             segs = await synth(speed)
             placed = _place(segs, starts, 0.18, pack=True)
-    # still too long: drop lines before the final CTA until it fits
     while placed and placed[-1]["end"] > limit and len(keep) > 1:
-        drop = len(keep) - 2 if len(keep) > 2 else len(keep) - 1
+        drop = len(keep) - 2 if preserve_final_cta and len(keep) > 2 else len(keep) - 1
         keep.pop(drop)
         segs.pop(drop)
         starts.pop(drop)
@@ -418,7 +417,9 @@ async def _process(job: Dict[str, Any], src_path: str) -> None:
         _stage(job, "voiceover", 35)
         target = os.path.join(d, "voiceover.wav")
         try:
-            vo_meta = await build_voiceover(plan["lines"], s["voice"], lang, duration, target)
+            preserve_final_cta = not (s.get("script", "").strip() or plan["llm"] == planner.FALLBACK_SCRIPT_SOURCE)
+            vo_meta = await build_voiceover(plan["lines"], s["voice"], lang, duration, target,
+                                            preserve_final_cta=preserve_final_cta)
         except VoiceoverTooLong:
             if plan["llm"] != planner.FALLBACK_SCRIPT_SOURCE or duration > planner.MIN_FALLBACK_VOICEOVER_SECONDS:
                 raise
