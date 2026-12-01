@@ -417,7 +417,7 @@ async def _process(job: Dict[str, Any], src_path: str) -> None:
         _stage(job, "voiceover", 35)
         target = os.path.join(d, "voiceover.wav")
         try:
-            preserve_final_cta = not (s.get("script", "").strip() or plan["llm"] == planner.FALLBACK_SCRIPT_SOURCE)
+            preserve_final_cta = not s.get("script", "").strip()
             vo_meta = await build_voiceover(plan["lines"], s["voice"], lang, duration, target,
                                             preserve_final_cta=preserve_final_cta)
         except VoiceoverTooLong:

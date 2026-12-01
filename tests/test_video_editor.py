@@ -191,6 +191,26 @@ class TestPlannerFallback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([line["text"] for line in job["result"]["script"]], ["Go!", "Turn left."])
         self.assertIn("1 script line(s) were dropped to fit the video length.", job["warnings"])
 
+    async def test_automatic_fallback_keeps_spoken_cta_when_trimming(self):
+        import numpy as np
+
+        async def speak(line, voice, lang, speed):
+            seconds = {"Start walking": 2, "Turn left": 2.5, "Subscribe to Dhrusa Vlogs": 1.5}[line]
+            return np.zeros(round(seconds * pipeline.tts.SR)), "test"
+
+        with tempfile.TemporaryDirectory() as work_dir, patch.object(pipeline, "WORK_DIR", work_dir), \
+                patch.object(planner.llm_router, "complete_json_vision", side_effect=LLMError("all providers failed")), \
+                patch.object(planner, "plan_metadata", return_value={}), \
+                patch.object(pipeline.render, "probe", return_value={"duration": 7, "width": 480, "height": 480, "has_audio": False}), \
+                patch.object(pipeline.render, "extract_frames", return_value=[]), \
+                patch.object(pipeline.render, "render", return_value={"width": 480, "height": 480}), \
+                patch.object(pipeline.render, "measure_loudness", return_value={}), \
+                patch.object(pipeline.tts, "speak", side_effect=speak):
+            job = pipeline.new_job(_form(format="original", accent="#FFE500", brief="Start walking. Turn left."), "test")
+            await pipeline._process(job, "clip.mp4")
+        self.assertEqual([line["text"] for line in job["result"]["script"]], ["Start walking", "Subscribe to Dhrusa Vlogs"])
+        self.assertIn("1 script line(s) were dropped to fit the video length.", job["warnings"])
+
     async def test_all_providers_fail_and_metadata_fallback_returns_a_plan(self):
         with patch.object(planner.llm_router, "complete_json", side_effect=LLMError("all providers failed")):
             plan = await planner.plan_metadata(brief="Studio lighting", channel="", lang="en-us",
