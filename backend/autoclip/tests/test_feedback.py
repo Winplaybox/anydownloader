@@ -18,7 +18,7 @@ def gateway(monkeypatch):
     monkeypatch.setenv("GITHUB_ISSUES_TOKEN", "test-secret")
     monkeypatch.setattr(feedback, "rate_limit", lambda *args: (True, 1))
     remote = []
-    upstream = {"status": 201, "url": "https://github.com/Winplaybox/AutoClip-AI/issues/42"}
+    upstream = {"status": 201, "url": "https://github.com/winplaybox-YT/AutoClip-AI/issues/42"}
 
     def github(request):
         import json

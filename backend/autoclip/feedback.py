@@ -14,8 +14,8 @@ except ImportError:  # pragma: no cover
     from security.zero_trust import client_ip, rate_limit
 
 logger = logging.getLogger(__name__)
-ISSUES_API = "https://api.github.com/repos/Winplaybox/AutoClip-AI/issues"
-ISSUE_URL = r"https://github\.com/Winplaybox/AutoClip-AI/issues/[1-9][0-9]*"
+ISSUES_API = "https://api.github.com/repos/winplaybox-YT/AutoClip-AI/issues"
+ISSUE_URL = r"https://github\.com/winplaybox-YT/AutoClip-AI/issues/[1-9][0-9]*"
 ORIGIN = r"https://(?:winplaybox\.github\.io|(?:[a-z0-9-]+\.)?winplaybox\.in)"
 DESKTOP_ORIGIN = "http://127.0.0.1:8770"
 MAX_BYTES = 64 * 1024

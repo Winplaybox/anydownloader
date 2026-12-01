@@ -20,7 +20,7 @@ Leave `ovd` pointing at the current static frontend host.
 apt-get update && apt-get -y upgrade
 curl -fsSL https://get.docker.com | sh
 ufw default deny incoming && ufw allow OpenSSH && ufw allow 80/tcp && ufw allow 443/tcp && ufw allow 443/udp && ufw --force enable
-git clone https://github.com/Winplaybox/anydownloader /opt/ovd
+git clone https://github.com/winplaybox-YT/anydownloader /opt/ovd
 cd /opt/ovd
 cp deploy/env.production.example .env && chmod 600 .env
 nano .env        # fill every secret (one `python3 -c "import secrets;print(secrets.token_urlsafe(48))"` each)
