@@ -77,6 +77,19 @@ def test_existing_v2_subscription_blocks_legacy_recurring_checkout(account, monk
     legacy.assert_awaited_once()
 
 
+def test_auth_session_exposes_effective_v2_account_plan_and_balance(account):
+    client = TestClient(app, headers={"Authorization": f"Bearer {auth.issue_session_jwt(account)}"})
+    assert client.get("/api/auth/session").json()["identity"]["entitlement"]["id"] == "free"
+    for plan in ("v2_mini_monthly", "v2_pack_20"):
+        assert checkout.apply(event(intent(account, plan), plan), mock=True)["ok"]
+    identity = client.get("/api/auth/session").json()["identity"]
+    assert identity["plan"] == "free"
+    assert identity["entitlement"]["id"] == "v2_mini_monthly"
+    assert identity["entitlement"]["name"] == "Mini"
+    assert identity["entitlement"]["max_res"] == 720
+    assert identity["credits"] == 28
+
+
 def test_checkout_rejects_stale_displayed_version(account, monkeypatch):
     offer = next(row for row in plans_catalog.offers(admin=True) if row["id"] == "v2_pack_5")
     plans_catalog.save(dict(offer, credits=6), "owner@example.test")

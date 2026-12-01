@@ -98,6 +98,7 @@ export default function Header() {
   const [drawer, setDrawer] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const profileRef = useRef(null);
+  const sessionRequest = useRef(null);
   const { pathname } = useLocation();
 
   const [session, setSession] = useState(() => {
@@ -151,14 +152,20 @@ export default function Header() {
   // Listen for session-updated events
   useEffect(() => {
     const onSessionUpdated = (e) => {
-      if (e?.detail) setSession(e.detail);
+      if (e?.detail) {
+        sessionRequest.current?.abort();
+        setSession(e.detail);
+      }
     };
     window.addEventListener('session-updated', onSessionUpdated);
     return () => window.removeEventListener('session-updated', onSessionUpdated);
   }, []);
 
-  // Fetch session on mount
+  const accountOpen = profileOpen || drawer;
+
   useEffect(() => {
+    const controller = new AbortController();
+    sessionRequest.current = controller;
     async function loadSession() {
       try {
         const token = localStorage.getItem('wpb_token');
@@ -169,9 +176,12 @@ export default function Header() {
 
         const res = await fetch(`${BACKEND_BASE}/api/auth/session`, {
           credentials: 'include',
+          cache: 'no-store',
+          signal: controller.signal,
           headers
         });
         const data = await res.json();
+        if (controller.signal.aborted) return;
         if (data.ok && (data.identity || data.session)) {
           const s = data.identity || data.session;
           setSession(s);
@@ -181,11 +191,12 @@ export default function Header() {
           localStorage.setItem('wpb_session_data', JSON.stringify(s));
         }
       } catch (e) {
-        console.warn('Session load notice:', e);
+        if (!controller.signal.aborted) console.warn('Session load notice:', e);
       }
     }
     loadSession();
-  }, []);
+    return () => controller.abort();
+  }, [accountOpen]);
 
   async function handleLogout() {
     try {
@@ -203,8 +214,12 @@ export default function Header() {
   const onPlatform = PLATFORMS.some((p) => p.to === pathname);
   const onTool = TOOLS.some((p) => p.to === pathname);
   const isAuthenticated = session?.authenticated && !session?.is_guest;
+  const entitlement = session?.entitlement;
   const credits = session?.credits ?? 2;
-  const plan = session?.plan || 'free';
+  const creditLabel = entitlement?.unlimited ? 'Unlimited credits' : `${credits} credit${credits === 1 ? '' : 's'}`;
+  const plan = entitlement?.id || session?.plan || 'free';
+  const planName = entitlement?.modern ? entitlement.name || plan : plan;
+  const maxRes = entitlement?.max_res ?? session?.max_resolution ?? 480;
   const isPaid = plan !== 'free';
 
   return (
@@ -273,7 +288,7 @@ export default function Header() {
                     {isAuthenticated ? (session.name?.split(' ')[0] || 'User') : 'Guest'}
                   </span>
                   <span className="text-[10px] text-amber-400 font-semibold mt-0.5">
-                    {credits} credit{credits === 1 ? '' : 's'}
+                    {creditLabel}
                   </span>
                 </div>
                 <ChevronDown className={`w-3.5 h-3.5 text-[var(--text-muted)] transition-transform ${profileOpen ? 'rotate-180' : ''}`} />
@@ -299,9 +314,9 @@ export default function Header() {
                         {isAuthenticated ? (session.name || session.email) : 'Guest Visitor'}
                       </p>
                       <p className="text-[11px] text-[var(--text-muted)] flex items-center gap-1">
-                        <span className="text-amber-400 font-bold">{credits} credits</span>
+                        <span className="text-amber-400 font-bold">{creditLabel}</span>
                         <span>•</span>
-                        <span>{session?.max_resolution || 480}p max</span>
+                        <span>{maxRes}p max</span>
                       </p>
                     </div>
                   </div>
@@ -309,12 +324,12 @@ export default function Header() {
                   <div className="space-y-1.5 mb-3">
                     <div className="flex items-center justify-between text-xs px-2 py-1 text-[var(--text-muted)]">
                       <span>Plan:</span>
-                      <strong className="text-[var(--text)] uppercase font-bold">{plan} ({session?.max_resolution || 480}p)</strong>
+                      <strong className="text-[var(--text)] uppercase font-bold">{planName} ({maxRes}p)</strong>
                     </div>
-                    <div className="flex items-center justify-between text-xs px-2 py-1 text-[var(--text-muted)]">
+                    {!(entitlement?.modern && isPaid) && <div className="flex items-center justify-between text-xs px-2 py-1 text-[var(--text-muted)]">
                       <span>Daily renewal:</span>
                       <strong className="text-emerald-400 font-bold">2 credits / day</strong>
-                    </div>
+                    </div>}
                   </div>
 
                   <Link
@@ -458,7 +473,7 @@ export default function Header() {
                         {isAuthenticated ? (session.name || session.email) : 'Guest Visitor'}
                       </p>
                       <p className="text-[11px] text-[var(--text-muted)]">
-                        <strong className="text-amber-400">{credits} credits</strong> • {session?.max_resolution || 480}p SD limit
+                        <strong className="text-amber-400">{creditLabel}</strong> • {planName} ({maxRes}p max)
                       </p>
                     </div>
                   </div>
