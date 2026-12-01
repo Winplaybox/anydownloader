@@ -78,7 +78,11 @@ script exits nonzero on failure and does not print the key or signed URL.
 `WORKER_URL` and `WORKER_TEST_MEDIA_URL` can replace the respective URL flags.
 
 `--busy` and `--ssrf` both require `--allow-write` and a loopback base URL
-(`localhost`, `127.0.0.0/8`, or `::1`). On an otherwise idle local worker,
+(`localhost`, `127.0.0.0/8`, or `::1`). Set the isolated worker's
+`WORKER_PUBLIC_BASE_URL` to its loopback listener (for example,
+`http://127.0.0.1:8080` if it listens on port 8080), and use that same URL as
+`--base-url`. These modes refuse non-loopback signed file URLs, and loopback
+requests bypass environment proxies. On an otherwise idle local worker,
 `--busy` uses a test video slow enough for two requests to overlap and expects
 one 200 and one 429. On an isolated worker running the source URL guard,
 `--ssrf` expects HTTP 400 for the loopback, link-local metadata, and decimal

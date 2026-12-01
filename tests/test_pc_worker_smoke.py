@@ -2,6 +2,8 @@ import importlib.util
 from email.message import Message
 from io import BytesIO
 from pathlib import Path
+from urllib import request as urllib_request
+from urllib.response import addinfourl
 
 import pytest
 
@@ -33,12 +35,13 @@ def run_smoke(smoke_script, monkeypatch):
     return run
 
 
-def stub_requests(smoke_script, monkeypatch, base):
+def stub_requests(smoke_script, monkeypatch, base, *, signed_base=None):
     download = f"{base}/download"
     file_route = f"{base}/download-files"
     invalid = f"{file_route}/{'0' * 32}.mp4?expires=4102444800&sig={'0' * 64}"
-    signed = f"{file_route}/{'1' * 32}.mp4?expires=4102444800&sig={'1' * 64}"
-    tampered = f"{file_route}/{'1' * 32}.mp4?expires=4102444800&sig=0{'1' * 63}"
+    signed_route = f"{signed_base or base}/download-files"
+    signed = f"{signed_route}/{'1' * 32}.mp4?expires=4102444800&sig={'1' * 64}"
+    tampered = f"{signed_route}/{'1' * 32}.mp4?expires=4102444800&sig=0{'1' * 63}"
     calls = []
 
     def request(url, timeout, payload=None, key=None):
@@ -85,6 +88,26 @@ def test_allow_write_runs_download_and_signed_file_checks(smoke_script, run_smok
     ]
 
 
+@pytest.mark.parametrize("url", ["http://127.0.0.2:8080/health", "https://[::1]:8443/health"])
+def test_loopback_requests_do_not_use_environment_proxy(smoke_script, monkeypatch, url):
+    proxy = "http://proxy.example:3128"
+    monkeypatch.setattr(urllib_request, "getproxies", lambda: {"http": proxy, "https": proxy})
+    monkeypatch.setattr(urllib_request, "proxy_bypass", lambda _host: False)
+    seen = []
+
+    def open_request(_handler, req):
+        seen.append((req.host, req.selector))
+        response = addinfourl(BytesIO(), Message(), req.full_url, 200)
+        response.msg = "OK"
+        return response
+
+    monkeypatch.setattr(urllib_request.HTTPHandler, "http_open", open_request)
+    monkeypatch.setattr(urllib_request.HTTPSHandler, "https_open", open_request)
+    with smoke_script.request(url, 1) as response:
+        assert response.status == 200
+    assert seen == [(urllib_request.Request(url).host, "/health")]
+
+
 @pytest.mark.parametrize("base", [
     "https://worker.example", "https://127.0.0.1.example", "https://localhost.example",
     "https://128.0.0.1", "https://[::2]",
@@ -98,6 +121,22 @@ def test_busy_rejects_non_loopback_before_network_io(run_smoke, capsys, base):
 def test_loopback_post_modes_require_allow_write(run_smoke, capsys, flag):
     assert run_smoke("http://localhost:8000", flag) == 1
     assert f"{flag} requires --allow-write" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("flag", ["--busy", "--ssrf"])
+def test_isolated_modes_refuse_non_loopback_signed_file(
+    smoke_script, run_smoke, monkeypatch, capsys, flag,
+):
+    base = "http://localhost:8000"
+    media = "https://media.example/video"
+    calls, expected_read_only, _, _ = stub_requests(
+        smoke_script, monkeypatch, base, signed_base="https://worker.example",
+    )
+    assert run_smoke(base, "--allow-write", flag, media=media, key="test-key") == 1
+    assert "isolated smoke checks require a loopback signed file URL" in capsys.readouterr().err
+    assert calls == expected_read_only + [
+        (f"{base}/download", {"url": media, "kind": "video", "height": 1080}, "test-key"),
+    ]
 
 
 @pytest.mark.parametrize("host", ["localhost", "127.0.0.1", "127.42.0.7", "[::1]"])

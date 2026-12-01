@@ -201,4 +201,7 @@ in its default read-only mode. If real downloads are approved, rerun with
 `--allow-write` once for an authorized public YouTube video and once for an
 authorized public Instagram reel. Each run fetches a real signed file and
 verifies that changing its 64-hex signature returns HTTP 403. Do not use
-`--busy` against the public proxy; it is only for loopback workers.
+`--busy` or `--ssrf` against the public proxy. For these modes, set
+`WORKER_PUBLIC_BASE_URL` on the isolated worker to its loopback listener and
+use the same loopback URL for `--base-url`; non-loopback signed file URLs are
+rejected before fetching.
