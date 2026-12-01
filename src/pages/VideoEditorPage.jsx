@@ -7,7 +7,7 @@ import {
 import UserAccountBar from '../components/UserAccountBar';
 import PricingModal from '../components/PricingModal';
 import useSessionRevision from '../components/billing/useSessionRevision.js';
-import { BACKEND_BASE, ensureSession } from '../utils/session.js';
+import { BACKEND_BASE, ensureSession, loadSession } from '../utils/session.js';
 
 const API = `${BACKEND_BASE}/api/editor`;
 const JOB_KEY = 'ovd_editor_job';
@@ -221,7 +221,7 @@ export default function VideoEditorPage() {
     if (!file || fileError) return;
     setSubmitting(true); setSubmitError(''); setUploadPct(0);
     try {
-      await ensureSession();
+      await loadSession();
     } catch (e) {
       setSubmitting(false);
       setSubmitError(e.message);

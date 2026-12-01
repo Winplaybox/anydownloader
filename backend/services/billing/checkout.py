@@ -130,6 +130,10 @@ def apply(event, mock=False):
                 if not next_billing_at:
                     row = conn.execute("SELECT next_billing_at FROM subscriptions WHERE subscription_id=?", (sub,)).fetchone()
                     next_billing_at = row["next_billing_at"]
+            period_start = None
+            if not mock and offer["cadence"] == "monthly" and (intent["initial_payment"] or charge_type == "renewal"):
+                period_start = (_iso_to_epoch(data.get("previous_billing_date"))
+                                or credit_ledger.monthly_renewal_start(conn, sub))
             conn.execute("""UPDATE ovd_checkout_intents SET initial_payment=COALESCE(initial_payment,?),
                 subscription_id=COALESCE(subscription_id,?), provider_customer=COALESCE(provider_customer,?)
                 WHERE id=?""", (payment, sub or None, (data.get("customer") or {}).get("customer_id"), intent["id"]))
@@ -137,7 +141,7 @@ def apply(event, mock=False):
                   amount_minor,currency,created_at,updated_at) VALUES (?,'user',?,?,?,?,?,?,?,?)""",
                          (payment, user, offer["id"], offer["credits"], sub or None, price if mock else total, currency, event_at, now))
             credit_ledger.refresh(conn, user, now)
-            credit_ledger.schedule(conn, user, payment, offer, now, next_billing_at)
+            credit_ledger.schedule(conn, user, payment, offer, now, next_billing_at, period_start)
             return {"ok": True, "action": "granted"}
         if kind in ("refund.succeeded", "dispute.lost") and payment and not data.get("is_partial"):
             row = conn.execute("SELECT * FROM payment_grants WHERE payment_id=? AND entity_id=?", (payment, user)).fetchone()

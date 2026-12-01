@@ -358,7 +358,12 @@ async def create_job_handler(request: Request) -> Response:
     if cl and cl.isdigit() and int(cl) > (MAX_UPLOAD_MB + 1) * 1024 * 1024:
         return error(request, 413, "PayloadTooLarge", f"Video must be under {MAX_UPLOAD_MB} MB.")
 
-    identity = for_editor(resolve_request_identity(request))
+    identity = resolve_request_identity(request, create_guest=False)
+    if not identity.get("authenticated") and (
+        not identity.get("guest_id") or identity["guest_id"] != request.cookies.get("wpb_guest")
+    ):
+        return error(request, 409, "GuestSessionChanged", "Your guest session changed or cookies are blocked. Reload the editor and try again.")
+    identity = for_editor(identity)
     entitlement = identity.get("entitlement") or {}
     unlimited = bool(entitlement.get("unlimited"))
     if not unlimited and not rate_limit("editorpost", client_ip(request), 10, 3600)[0]:

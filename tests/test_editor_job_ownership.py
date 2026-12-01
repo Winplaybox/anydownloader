@@ -2,9 +2,11 @@ from pathlib import Path
 import shutil
 import subprocess
 import unittest
+from unittest.mock import Mock
 
 from starlette.testclient import TestClient
 
+from backend import routes_editor
 from backend.main import app
 from backend.services import auth_service
 from backend.services.video_editor import pipeline
@@ -50,6 +52,33 @@ def test_session_reconciles_guest_cookie_for_headerless_download(monkeypatch, tm
     assert client.get(path).content == b"video"
 
 
+def test_upload_rejects_expired_guest_until_session_is_reconciled(monkeypatch):
+    expired_guest = "gst_" + "a" * 32
+    fresh_guest = "gst_" + "b" * 32
+    identity = {"guest_id": fresh_guest, "is_guest": True, "credits": 2}
+    register = Mock(return_value=identity)
+    debit = Mock()
+    monkeypatch.setattr(auth_service, "create_guest_session", register)
+    monkeypatch.setattr(auth_service, "get_guest_session", {fresh_guest: identity}.get)
+    monkeypatch.setattr(routes_editor, "deduct_credit_for_job", debit)
+    monkeypatch.setattr(routes_editor, "rate_limit", lambda *_: (True, 0))
+    client = TestClient(app, base_url="https://api.winplaybox.in", headers={"Origin": "https://ovd.winplaybox.in"})
+    client.cookies.set("wpb_guest", expired_guest, domain="api.winplaybox.in")
+    files = {"file": ("clip.txt", b"not a video", "text/plain")}
+    path = "/api/editor/jobs"
+    stale = client.post(path, headers={"x-guest-id": expired_guest}, files=files)
+    assert stale.status_code == 409
+    assert stale.json()["error"]["code"] == "GuestSessionChanged"
+    register.assert_not_called()
+    debit.assert_not_called()
+    response = client.get("/api/auth/session", headers={"x-guest-id": expired_guest})
+    assert response.json()["identity"]["guest_id"] == fresh_guest
+    assert response.cookies["wpb_guest"] == fresh_guest
+    register.assert_called_once()
+    assert client.post(path, headers={"x-guest-id": fresh_guest}, files=files).status_code == 400
+    debit.assert_not_called()
+
+
 @unittest.skipUnless(shutil.which("node"), "Node.js is required to exercise concurrent guest registration")
 def test_header_and_editor_share_pending_guest_session():
     subprocess.run(
@@ -67,7 +96,7 @@ def test_header_and_editor_share_pending_guest_session():
             globalThis.fetch = (url, options) => {
               assert.ok(url.endsWith('/api/auth/session'));
               assert.equal(options.credentials, 'include');
-              assert.equal(options.headers['x-guest-id'], undefined);
+              assert.equal(options.headers['x-guest-id'], calls === 0 ? undefined : 'gst_shared');
               calls++;
               return new Promise((done) => { resolve = done; });
             };
@@ -80,6 +109,12 @@ def test_header_and_editor_share_pending_guest_session():
             assert.equal(store.get('wpb_guest_id'), 'gst_shared');
             await ensureSession();
             assert.equal(calls, 1);
+            const refreshBeforeUpload = loadSession();
+            const fresh = { guest_id: 'gst_replaced' };
+            resolve({ ok: true, json: async () => ({ ok: true, identity: fresh }) });
+            assert.deepEqual(await refreshBeforeUpload, fresh);
+            assert.equal(calls, 2);
+            assert.equal(store.get('wpb_guest_id'), 'gst_replaced');
         """],
         cwd=Path(__file__).resolve().parents[1],
         check=True,
