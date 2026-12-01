@@ -136,6 +136,15 @@ class TestPlannerFallback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(plan["llm"], "fallback:script_builder")
         self.assertIn("Set the light to one side", plan["lines"][0]["tts"])
 
+    async def test_custom_script_fallback_does_not_add_a_spoken_cta_or_fill_short_lines(self):
+        with patch.object(planner.llm_router, "complete_json_vision", side_effect=LLMError("all providers failed")):
+            for script, expected in [("Start here.\nGo!", ["Start here.", "Go!"]), ("Go", ["Go"])]:
+                with self.subTest(script=script):
+                    plan = await planner.plan_script(frames=[], frame_times=[], brief="Studio lighting", channel="Demo channel",
+                        lang="en-us", caption_script="native", duration=15, transcript="", mode="ai_mix", user_script=script)
+                    self.assertEqual([line["tts"] for line in plan["lines"]], expected)
+                    self.assertEqual([line["caption"] for line in plan["lines"]], expected)
+
     async def test_all_providers_fail_and_metadata_fallback_returns_a_plan(self):
         with patch.object(planner.llm_router, "complete_json", side_effect=LLMError("all providers failed")):
             plan = await planner.plan_metadata(brief="Studio lighting", channel="", lang="en-us",

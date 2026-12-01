@@ -163,10 +163,14 @@ def _fallback_script(*, brief: str, channel: str, lang: str, caption_script: str
             "lines": []
         }
 
-    source_text = user_script.strip() or brief.strip() or transcript.strip() or "Watch this incredible video clip until the end. Like and subscribe for more."
-    raw_sentences = [s.strip() for s in re.split(r'[.\n!?]+', source_text) if len(s.strip()) > 2]
-    if not raw_sentences:
-        raw_sentences = ["Check out what happens in this clip", "Follow and subscribe for more updates"]
+    custom_script = user_script.strip()
+    if custom_script:
+        raw_sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", custom_script) if s.strip()]
+    else:
+        source_text = brief.strip() or transcript.strip() or "Watch this incredible video clip until the end. Like and subscribe for more."
+        raw_sentences = [s.strip() for s in re.split(r'[.\n!?]+', source_text) if len(s.strip()) > 2]
+        if not raw_sentences:
+            raw_sentences = ["Check out what happens in this clip", "Follow and subscribe for more updates"]
 
     wps = _words_per_second(lang)
     lines = []
@@ -185,7 +189,7 @@ def _fallback_script(*, brief: str, channel: str, lang: str, caption_script: str
         })
         cur_t += line_dur + 0.3
 
-    if cur_t < duration - 2.5:
+    if not custom_script and cur_t < duration - 2.5:
         cta_text = f"Subscribe to {channel}" if channel else "Follow for more daily videos"
         lines.append({
             "start": round(cur_t, 2),
