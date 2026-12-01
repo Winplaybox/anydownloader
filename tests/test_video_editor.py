@@ -125,6 +125,7 @@ class TestPlannerFallback(unittest.IsolatedAsyncioTestCase):
             await pipeline._process(job, "clip.mp4")
         voiceover.assert_not_called()
         self.assertIsNone(render.call_args.kwargs["vo_path"])
+        self.assertTrue(job["result"]["voiceover_skipped"])
         self.assertIn("Voiceover was skipped", job["warnings"][0])
         self.assertIn("anullsrc", pipeline.render._audio_chain("ai_replace", True, False)[0])
 

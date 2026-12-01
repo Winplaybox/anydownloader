@@ -347,17 +347,22 @@ def _stage(job: Dict[str, Any], stage: str, progress: int) -> None:
     _update(job, stage=stage, stage_label=label, progress=progress)
 
 
-def refund_fallback_script(job: Dict[str, Any]) -> None:
-    if job.get("status") != "done" or (job.get("result") or {}).get("llm") != planner.FALLBACK_SCRIPT_SOURCE:
+def refund_unused_fallback_features(job: Dict[str, Any]) -> None:
+    result = job.get("result") or {}
+    if job.get("status") != "done" or result.get("llm") != planner.FALLBACK_SCRIPT_SOURCE:
         return
     billing = job.get("billing") or {}
     cost = billing.get("script_cost", 0)
+    reason = "Fallback script; AI scriptwriting not used"
+    if result.get("voiceover_skipped"):
+        cost += billing.get("voice_cost", 0) + billing.get("captions_cost", 0)
+        reason = "Fallback render; AI scriptwriting, voiceover and spoken captions not used"
     entity_id = billing.get("entity_id")
     if not cost or not entity_id:
         return
     identity = ({"authenticated": True, "user_id": entity_id} if billing.get("entity_type") == "user"
                 else {"is_guest": True, "guest_id": entity_id})
-    refund_credit_for_job(identity, amount=cost, job_id=job["id"], reason="Fallback script; AI scriptwriting not used")
+    refund_credit_for_job(identity, amount=cost, job_id=job["id"], reason=reason)
 
 
 async def _process(job: Dict[str, Any], src_path: str) -> None:
@@ -404,7 +409,8 @@ async def _process(job: Dict[str, Any], src_path: str) -> None:
     vo_path = None
     spoken_lines: List[Dict[str, Any]] = []
     vo_meta: Dict[str, Any] = {}
-    if mode in ("ai_mix", "ai_replace") and not plan["lines"]:
+    voiceover_skipped = mode in ("ai_mix", "ai_replace") and not plan["lines"]
+    if voiceover_skipped:
         job["warnings"].append("Voiceover was skipped because the clip is too short for fallback narration.")
     elif mode in ("ai_mix", "ai_replace"):
         _stage(job, "voiceover", 35)
@@ -475,6 +481,7 @@ async def _process(job: Dict[str, Any], src_path: str) -> None:
         "hook": hook, "end_card": end_card,
         "script": [{"start": l["start"], "end": l["end"], "text": l["caption"]} for l in spoken_lines],
         "voice": {"id": s.get("voice"), "speed": vo_meta.get("speed"), "engines": vo_meta.get("engines")} if vo_path else None,
+        "voiceover_skipped": voiceover_skipped,
         "metadata": meta,
         "files": {k: bool(file_path(job["id"], k)) for k in ("video", "srt", "voiceover", "metadata")},
         "llm": plan.get("llm"),
