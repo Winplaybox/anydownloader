@@ -309,7 +309,6 @@ def _field(form: Any, name: str, default: str = "", max_len: int = 200) -> str:
     return str(v).strip()[:max_len]
 
 
-_RESOLUTIONS = ("480", "720", "1080", "1440", "1800", "2160", "4320")
 
 
 def _settings_from_form(form: Any) -> Tuple[Dict[str, Any], str]:
@@ -337,7 +336,7 @@ def _settings_from_form(form: Any) -> Tuple[Dict[str, Any], str]:
     if fmt not in ("vertical", "original"):
         fmt = "vertical"
     res = _field(form, "resolution", "480", 10).lower().rstrip("p")
-    if res not in _RESOLUTIONS:
+    if res not in opts.RESOLUTION_PRESETS:
         return {}, "Unsupported output resolution."
     return {
         "language": lang, "mode": mode, "caption_style": style, "voice": voice if mode != "original" else None,

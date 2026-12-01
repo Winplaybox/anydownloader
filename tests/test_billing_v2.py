@@ -89,6 +89,13 @@ def test_checkout_rejects_stale_displayed_version(account, monkeypatch):
     assert client.post("/api/payments/dodo/checkout", json={"plan_id": offer["id"], "offer_version": offer["version"] + 1}).status_code == 200
 
 
+def test_offer_maximum_resolution_must_match_render_preset(account):
+    offer = next(row for row in plans_catalog.offers(admin=True) if row["id"] == "v2_mini_monthly")
+    with pytest.raises(ValueError, match="render preset"):
+        plans_catalog.save(dict(offer, max_res=1000), "owner@example.test")
+    assert plans_catalog.save(dict(offer, max_res=1080), "owner@example.test")["max_res"] == 1080
+
+
 @pytest.mark.parametrize("lifecycle_first", [False, True])
 def test_monthly_expiry_matches_provider_billing_date(account, lifecycle_first):
     from datetime import datetime, timezone

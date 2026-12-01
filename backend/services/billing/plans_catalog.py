@@ -83,6 +83,8 @@ def audit(conn, actor, action, target):
 
 
 def save(body, actor):
+    from backend.services.video_editor.options import RESOLUTION_PRESETS
+
     offer_id = body.get("id", "")
     name = body.get("name", "")
     cadence = body.get("cadence")
@@ -97,6 +99,8 @@ def save(body, actor):
         if type(value) is not int or not lo <= value <= hi:
             raise ValueError(f"Invalid {field}.")
         offer[field] = value
+    if str(offer["max_res"]) not in RESOLUTION_PRESETS:
+        raise ValueError("Maximum resolution must match a render preset.")
     if body.get("voices_tier") not in ("standard", "premium"):
         raise ValueError("Invalid voice tier.")
     offer["voices_tier"] = body["voices_tier"]
