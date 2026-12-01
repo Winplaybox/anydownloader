@@ -21,15 +21,21 @@ export default function Catalogue({ initial = 'monthly', onlyPacks = false, opti
     return () => { active = false; };
   }, []);
 
-  async function buy(id) {
-    setPending(id); setError(null);
+  async function buy(offer) {
+    setPending(offer.id); setError(null);
     try {
       const data = await billingRequest('/api/payments/dodo/checkout', {
-        plan_id: id, currency, return_url: `${window.location.origin}/dashboard/billing`,
+        plan_id: offer.id, offer_version: offer.version, currency, return_url: `${window.location.origin}/dashboard/billing`,
       });
       if (!data.checkout_url) throw new Error('Checkout did not return a link.');
       window.location.assign(new URL(data.checkout_url, BACKEND_BASE).href);
-    } catch (error) { setError(error); setPending(''); }
+    } catch (error) {
+      setError(error);
+      if (error.status === 409) {
+        try { setCatalogue(await billingRequest('/api/billing/catalog')); } catch { /* Keep the checkout error. */ }
+      }
+      setPending('');
+    }
   }
 
   if (optional && !catalogue?.enabled) return null;
@@ -61,7 +67,7 @@ export default function Catalogue({ initial = 'monthly', onlyPacks = false, opti
         <p>{offer.credits} credits{['monthly', 'yearly'].includes(offer.cadence) ? ' / month' : ' · no expiry'}</p>
         {offer.cadence !== 'pack' && <p className="text-[var(--text-muted)]">{offer.max_res}p exports · {offer.voices_tier} voices</p>}
         <button type="button" className={`${button} mt-auto`} disabled={Boolean(pending) || !offer.available.includes(currency)}
-          onClick={() => buy(offer.id)}>{pending === offer.id ? 'Opening checkout…' : offer.available.includes(currency) ? 'Continue to checkout' : 'Not available yet'}</button>
+          onClick={() => buy(offer)}>{pending === offer.id ? 'Opening checkout…' : offer.available.includes(currency) ? 'Continue to checkout' : 'Not available yet'}</button>
       </article>)}
     </div>
     {!offers.length && <p>No offers are available for this interval.</p>}

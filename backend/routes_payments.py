@@ -52,7 +52,11 @@ async def checkout_handler(request: Request) -> Response:
     try:
         if isinstance(plan_id, str) and plan_id.startswith("v2_"):
             from backend.services.billing import checkout
-            session = await checkout.create(plan_id, str(currency).upper(), identity, return_url)
+            try:
+                session = await checkout.create(plan_id, str(currency).upper(), identity, return_url,
+                                                offer_version=body.get("offer_version"))
+            except checkout.OfferChanged as e:
+                return JSONResponse({"ok": False, "error": str(e)}, status_code=409)
             return JSONResponse(session, headers={"Cache-Control": "no-store"})
         if identity.get("authenticated") and isinstance(plan_id, str):
             legacy_plan = auth_service.get_plan(plan_id) or auth_service.get_plan(plan_id.lower().replace("_", ""))

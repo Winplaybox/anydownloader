@@ -9,7 +9,11 @@ from backend.services.billing import credit_ledger
 from backend.services.billing import plans_catalog as catalog
 
 
-async def create(plan_id, currency, identity, return_url):
+class OfferChanged(ValueError):
+    pass
+
+
+async def create(plan_id, currency, identity, return_url, *, offer_version):
     from backend.services import dodo_service as dodo
     if not catalog.enabled() or not identity.get("authenticated") or currency not in ("INR", "USD"):
         raise ValueError("V2 checkout requires an account and INR or USD.")
@@ -20,6 +24,8 @@ async def create(plan_id, currency, identity, return_url):
         offer = catalog.read(conn, plan_id)
         if not offer or not offer["active"]:
             raise ValueError("This offer is not available.")
+        if type(offer_version) is not int or offer_version != offer["version"]:
+            raise OfferChanged("This offer has changed. Review the current terms before checking out.")
         if offer["cadence"] in ("monthly", "yearly"):
             attached = conn.execute("SELECT dodo_subscription_id, plan FROM users WHERE id=?", (identity["user_id"],)).fetchone()
             existing = conn.execute("""SELECT 1 FROM ovd_checkout_intents i JOIN subscriptions s ON s.subscription_id=i.subscription_id

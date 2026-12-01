@@ -35,7 +35,8 @@ def account(monkeypatch, tmp_path):
 
 
 def intent(account, plan):
-    return asyncio.run(checkout.create(plan, "INR", account, None))["checkout_url"].split("/")[-1]
+    version = next(offer["version"] for offer in plans_catalog.offers() if offer["id"] == plan)
+    return asyncio.run(checkout.create(plan, "INR", account, None, offer_version=version))["checkout_url"].split("/")[-1]
 
 
 def event(ref, payment, kind="payment.succeeded", **data):
@@ -74,6 +75,18 @@ def test_existing_v2_subscription_blocks_legacy_recurring_checkout(account, monk
     legacy.assert_not_awaited()
     assert client.post("/api/payments/dodo/checkout", json={"plan_id": "pack_100"}).status_code == 200
     legacy.assert_awaited_once()
+
+
+def test_checkout_rejects_stale_displayed_version(account, monkeypatch):
+    offer = next(row for row in plans_catalog.offers(admin=True) if row["id"] == "v2_pack_5")
+    plans_catalog.save(dict(offer, credits=6), "owner@example.test")
+    monkeypatch.setattr(auth, "resolve_request_identity", lambda _: account)
+    client = TestClient(Starlette(routes=payments_routes))
+    for version in (None, offer["version"]):
+        assert client.post("/api/payments/dodo/checkout", json={"plan_id": offer["id"], "offer_version": version}).status_code == 409
+    with auth._connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM ovd_checkout_intents").fetchone()[0] == 0
+    assert client.post("/api/payments/dodo/checkout", json={"plan_id": offer["id"], "offer_version": offer["version"] + 1}).status_code == 200
 
 
 def test_parallel_holds_and_refund_only_unspent_payment_credits(account):
