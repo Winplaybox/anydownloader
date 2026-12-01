@@ -78,7 +78,7 @@ async def session_handler(request: Request) -> Response:
     identity = resolve_request_identity(request)
     resp = JSONResponse({"ok": True, "identity": identity})
     if identity.get("is_guest") and identity.get("guest_id"):
-        if not request.cookies.get("wpb_guest"):
+        if request.cookies.get("wpb_guest") != identity["guest_id"]:
             resp.set_cookie(
                 "wpb_guest",
                 identity["guest_id"],
