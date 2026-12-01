@@ -11,7 +11,7 @@ from starlette.testclient import TestClient
 
 from backend.main import app
 from backend import routes_editor
-from backend.services.llm_router import LLMError
+from backend.services.llm_router import LLMError, LLMResult
 from backend.services.video_editor import captions, options, pipeline, planner
 
 ORIGIN = {"Origin": "https://ovd.winplaybox.in"}
@@ -104,6 +104,31 @@ class TestPlanner(unittest.TestCase):
 
 
 class TestPlannerFallback(unittest.IsolatedAsyncioTestCase):
+    async def test_unusable_provider_script_is_marked_as_fallback(self):
+        with patch.object(planner.llm_router, "complete_json_vision", return_value=(
+                {"lines": []}, LLMResult("", "provider", "model", 10))):
+            plan = await planner.plan_script(frames=[], frame_times=[], brief="Studio lighting", channel="",
+                lang="en-us", caption_script="native", duration=15, transcript="", mode="ai_mix")
+        self.assertEqual(plan["llm"], "fallback:script_builder")
+        self.assertEqual(plan["lines"][0]["tts"], "Studio lighting")
+
+    async def test_short_clips_render_without_fallback_voiceover(self):
+        with tempfile.TemporaryDirectory() as work_dir, patch.object(pipeline, "WORK_DIR", work_dir), \
+                patch.object(planner.llm_router, "complete_json_vision", side_effect=LLMError("all providers failed")), \
+                patch.object(planner, "plan_metadata", return_value={}), \
+                patch.object(pipeline.render, "probe", return_value={"duration": 2.5, "width": 480, "height": 480, "has_audio": False}), \
+                patch.object(pipeline.render, "extract_frames", return_value=[]), \
+                patch.object(pipeline.render, "render", return_value={"width": 480, "height": 480}) as render, \
+                patch.object(pipeline.render, "measure_loudness", return_value={}), \
+                patch.object(pipeline, "build_voiceover") as voiceover:
+            job = pipeline.new_job(_form(format="original", accent="#FFE500"), "test")
+            await pipeline._process(job, "clip.mp4")
+        voiceover.assert_not_called()
+        self.assertIsNone(render.call_args.kwargs["vo_path"])
+        self.assertTrue(job["result"]["voiceover_skipped"])
+        self.assertIn("Voiceover was skipped", job["warnings"][0])
+        self.assertIn("anullsrc", pipeline.render._audio_chain("ai_replace", True, False)[0])
+
     async def test_all_providers_fail_and_script_fallback_returns_a_plan(self):
         with patch.object(planner.llm_router, "complete_json_vision", side_effect=LLMError("all providers failed")):
             plan = await planner.plan_script(frames=[], frame_times=[], brief="Studio lighting", channel="",
@@ -111,6 +136,80 @@ class TestPlannerFallback(unittest.IsolatedAsyncioTestCase):
                 user_script="Set the light to one side.")
         self.assertEqual(plan["llm"], "fallback:script_builder")
         self.assertIn("Set the light to one side", plan["lines"][0]["tts"])
+
+    async def test_custom_script_fallback_does_not_add_a_spoken_cta_or_fill_short_lines(self):
+        with patch.object(planner.llm_router, "complete_json_vision", side_effect=LLMError("all providers failed")):
+            for script, expected in [("Start here.\nGo!", ["Start here.", "Go!"]), ("Go", ["Go"])]:
+                with self.subTest(script=script):
+                    plan = await planner.plan_script(frames=[], frame_times=[], brief="Studio lighting", channel="Demo channel",
+                        lang="en-us", caption_script="native", duration=15, transcript="", mode="ai_mix", user_script=script)
+                    self.assertEqual([line["tts"] for line in plan["lines"]], expected)
+                    self.assertEqual([line["caption"] for line in plan["lines"]], expected)
+
+    async def test_custom_fallback_preserves_quoted_dialogue_and_wraps_overlong_sentences(self):
+        quotes = ['"Go!"', "“Turn left.”"] * 30
+        long_sentence = "keep walking " * 40 + "until the bridge"
+        script = " ".join(quotes + [long_sentence])
+        with patch.object(planner.llm_router, "complete_json_vision", side_effect=LLMError("all providers failed")):
+            plan = await planner.plan_script(frames=[], frame_times=[], brief="", channel="", lang="en-us",
+                caption_script="native", duration=180, transcript="", mode="ai_mix", user_script=script)
+        spoken = [line["tts"] for line in plan["lines"]]
+        self.assertEqual(spoken[:len(quotes)], quotes)
+        self.assertEqual(" ".join(spoken), script)
+
+    async def test_custom_fallback_synthesizes_both_lines_of_short_clip(self):
+        import numpy as np
+
+        with patch.object(planner.llm_router, "complete_json_vision", side_effect=LLMError("all providers failed")):
+            plan = await planner.plan_script(frames=[], frame_times=[], brief="", channel="", lang="en-us",
+                caption_script="native", duration=4, transcript="", mode="ai_mix", user_script="Go! Turn left.")
+        with tempfile.TemporaryDirectory() as work_dir, patch.object(
+                pipeline.tts, "speak", return_value=(np.zeros(pipeline.tts.SR // 2), "test")) as speak:
+            voiceover = await pipeline.build_voiceover(plan["lines"], "voice", "en-us", 4,
+                                                      os.path.join(work_dir, "voiceover.wav"), preserve_final_cta=False)
+        self.assertEqual([call.args[0] for call in speak.await_args_list], ["Go!", "Turn left."])
+        self.assertEqual([line["tts"] for line in voiceover["lines"]], ["Go!", "Turn left."])
+        self.assertEqual(voiceover["dropped"], 0)
+
+    async def test_custom_fallback_trims_only_trailing_narration_and_warns(self):
+        import numpy as np
+
+        async def speak(line, voice, lang, speed):
+            seconds = 1.7 if line == "Keep walking." else 0.8
+            return np.zeros(round(seconds * pipeline.tts.SR)), "test"
+
+        with tempfile.TemporaryDirectory() as work_dir, patch.object(pipeline, "WORK_DIR", work_dir), \
+                patch.object(planner.llm_router, "complete_json_vision", side_effect=LLMError("all providers failed")), \
+                patch.object(planner, "plan_metadata", return_value={}), \
+                patch.object(pipeline.render, "probe", return_value={"duration": 4, "width": 480, "height": 480, "has_audio": False}), \
+                patch.object(pipeline.render, "extract_frames", return_value=[]), \
+                patch.object(pipeline.render, "render", return_value={"width": 480, "height": 480}), \
+                patch.object(pipeline.render, "measure_loudness", return_value={}), \
+                patch.object(pipeline.tts, "speak", side_effect=speak):
+            job = pipeline.new_job(_form(format="original", accent="#FFE500", script="Go! Turn left. Keep walking."), "test")
+            await pipeline._process(job, "clip.mp4")
+        self.assertEqual([line["text"] for line in job["result"]["script"]], ["Go!", "Turn left."])
+        self.assertIn("1 script line(s) were dropped to fit the video length.", job["warnings"])
+
+    async def test_automatic_fallback_keeps_spoken_cta_when_trimming(self):
+        import numpy as np
+
+        async def speak(line, voice, lang, speed):
+            seconds = {"Start walking": 2, "Turn left": 2.5, "Subscribe to Dhrusa Vlogs": 1.5}[line]
+            return np.zeros(round(seconds * pipeline.tts.SR)), "test"
+
+        with tempfile.TemporaryDirectory() as work_dir, patch.object(pipeline, "WORK_DIR", work_dir), \
+                patch.object(planner.llm_router, "complete_json_vision", side_effect=LLMError("all providers failed")), \
+                patch.object(planner, "plan_metadata", return_value={}), \
+                patch.object(pipeline.render, "probe", return_value={"duration": 7, "width": 480, "height": 480, "has_audio": False}), \
+                patch.object(pipeline.render, "extract_frames", return_value=[]), \
+                patch.object(pipeline.render, "render", return_value={"width": 480, "height": 480}), \
+                patch.object(pipeline.render, "measure_loudness", return_value={}), \
+                patch.object(pipeline.tts, "speak", side_effect=speak):
+            job = pipeline.new_job(_form(format="original", accent="#FFE500", brief="Start walking. Turn left."), "test")
+            await pipeline._process(job, "clip.mp4")
+        self.assertEqual([line["text"] for line in job["result"]["script"]], ["Start walking", "Subscribe to Dhrusa Vlogs"])
+        self.assertIn("1 script line(s) were dropped to fit the video length.", job["warnings"])
 
     async def test_all_providers_fail_and_metadata_fallback_returns_a_plan(self):
         with patch.object(planner.llm_router, "complete_json", side_effect=LLMError("all providers failed")):

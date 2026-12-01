@@ -38,7 +38,10 @@ WORKER_ID = os.environ.get("EDITOR_WORKER_ID") or f"{socket.gethostname()}:{os.g
 
 
 def settle(job: Dict[str, Any]) -> None:
-    """Refund the job's debit if it failed. Safe to call any number of times."""
+    """Settle failed renders and unused fallback features idempotently."""
+    if job.get("status") == "done":
+        pipeline.refund_unused_fallback_features(job)
+        return
     if job.get("status") != "failed":
         return
     billing = job.get("billing") or {}
@@ -68,7 +71,10 @@ async def run_job(r, job_id: str) -> None:
     hb = asyncio.create_task(_heartbeat(r, job_id))
     try:
         job = pipeline.load_job(job_id)
-        if not job or job.get("status") in ("done", "failed", "cancelled"):
+        if not job or job.get("status") == "cancelled":
+            return
+        if job.get("status") in ("done", "failed"):
+            settle(job)
             return
         src = job.get("source_path") or ""
         if not src or not os.path.exists(src):
@@ -106,7 +112,10 @@ def reap_orphans(r) -> int:
         if not r.lrem(pipeline.PROCESSING_KEY, 1, job_id):
             continue
         job = pipeline.load_job(job_id)
-        if not job or job.get("status") in ("done", "failed", "cancelled"):
+        if not job or job.get("status") == "cancelled":
+            continue
+        if job.get("status") in ("done", "failed"):
+            settle(job)
             continue
         if int(job.get("attempts") or 0) < MAX_ATTEMPTS and os.path.exists(job.get("source_path") or ""):
             pipeline._update(job, status="queued", stage="queued", stage_label="Waiting in queue", progress=0)

@@ -21,6 +21,8 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 import numpy as np
 
+from backend.services.auth_service import refund_credit_for_job
+
 from . import captions as cap
 from . import planner, render, transcribe, tts
 from .options import LANG_BY_ID
@@ -51,6 +53,10 @@ STAGES = [
 
 class JobError(Exception):
     """User-facing failure (message is safe to show)."""
+
+
+class VoiceoverTooLong(JobError):
+    pass
 
 
 # --------------------------------------------------------------------------- #
@@ -205,7 +211,7 @@ def _place(segs: List[np.ndarray], starts: List[float], gap: float, pack: bool) 
 
 
 async def build_voiceover(lines: List[Dict[str, Any]], voice: str, lang: str, duration: float,
-                          out_wav: str) -> Dict[str, Any]:
+                          out_wav: str, *, preserve_final_cta: bool) -> Dict[str, Any]:
     limit = duration - 0.5
     speed = 1.05
     engines = set()
@@ -232,15 +238,14 @@ async def build_voiceover(lines: List[Dict[str, Any]], voice: str, lang: str, du
             speed = new_speed
             segs = await synth(speed)
             placed = _place(segs, starts, 0.18, pack=True)
-    # still too long: drop lines before the final CTA until it fits
     while placed and placed[-1]["end"] > limit and len(keep) > 1:
-        drop = len(keep) - 2 if len(keep) > 2 else len(keep) - 1
+        drop = len(keep) - 2 if preserve_final_cta and len(keep) > 2 else len(keep) - 1
         keep.pop(drop)
         segs.pop(drop)
         starts.pop(drop)
         placed = _place(segs, starts, 0.18, pack=True)
     if placed and placed[-1]["end"] > duration:
-        raise JobError("The voiceover is longer than the video. Try a shorter script.")
+        raise VoiceoverTooLong("The voiceover is longer than the video. Try a shorter script.")
 
     track = np.zeros(int((duration + 0.1) * tts.SR), dtype=np.float32)
     for s, p in zip(segs, placed):
@@ -345,6 +350,24 @@ def _stage(job: Dict[str, Any], stage: str, progress: int) -> None:
     _update(job, stage=stage, stage_label=label, progress=progress)
 
 
+def refund_unused_fallback_features(job: Dict[str, Any]) -> None:
+    result = job.get("result") or {}
+    if job.get("status") != "done" or result.get("llm") != planner.FALLBACK_SCRIPT_SOURCE:
+        return
+    billing = job.get("billing") or {}
+    cost = billing.get("script_cost", 0)
+    reason = "Fallback script; AI scriptwriting not used"
+    if result.get("voiceover_skipped"):
+        cost += billing.get("voice_cost", 0) + billing.get("captions_cost", 0)
+        reason = "Fallback render; AI scriptwriting, voiceover and spoken captions not used"
+    entity_id = billing.get("entity_id")
+    if not cost or not entity_id:
+        return
+    identity = ({"authenticated": True, "user_id": entity_id} if billing.get("entity_type") == "user"
+                else {"is_guest": True, "guest_id": entity_id})
+    refund_credit_for_job(identity, amount=cost, job_id=job["id"], reason=reason)
+
+
 async def _process(job: Dict[str, Any], src_path: str) -> None:
     s = job["settings"]
     d = job_dir(job["id"])
@@ -389,13 +412,25 @@ async def _process(job: Dict[str, Any], src_path: str) -> None:
     vo_path = None
     spoken_lines: List[Dict[str, Any]] = []
     vo_meta: Dict[str, Any] = {}
-    if mode in ("ai_mix", "ai_replace"):
+    voiceover_skipped = mode in ("ai_mix", "ai_replace") and not plan["lines"]
+    if mode in ("ai_mix", "ai_replace") and not voiceover_skipped:
         _stage(job, "voiceover", 35)
-        vo_path = os.path.join(d, "voiceover.wav")
-        vo_meta = await build_voiceover(plan["lines"], s["voice"], lang, duration, vo_path)
-        spoken_lines = vo_meta["lines"]
-        if vo_meta.get("dropped"):
-            job["warnings"].append(f"{vo_meta['dropped']} script line(s) were dropped to fit the video length.")
+        target = os.path.join(d, "voiceover.wav")
+        try:
+            preserve_final_cta = not s.get("script", "").strip()
+            vo_meta = await build_voiceover(plan["lines"], s["voice"], lang, duration, target,
+                                            preserve_final_cta=preserve_final_cta)
+        except VoiceoverTooLong:
+            if plan["llm"] != planner.FALLBACK_SCRIPT_SOURCE or duration > planner.MIN_FALLBACK_VOICEOVER_SECONDS:
+                raise
+            voiceover_skipped = True
+        else:
+            vo_path = target
+            spoken_lines = vo_meta["lines"]
+            if vo_meta.get("dropped"):
+                job["warnings"].append(f"{vo_meta['dropped']} script line(s) were dropped to fit the video length.")
+    if voiceover_skipped:
+        job["warnings"].append("Voiceover was skipped because the clip is too short for fallback narration.")
 
     # 5. captions -------------------------------------------------------------------
     _stage(job, "captions", 55)
@@ -458,6 +493,7 @@ async def _process(job: Dict[str, Any], src_path: str) -> None:
         "hook": hook, "end_card": end_card,
         "script": [{"start": l["start"], "end": l["end"], "text": l["caption"]} for l in spoken_lines],
         "voice": {"id": s.get("voice"), "speed": vo_meta.get("speed"), "engines": vo_meta.get("engines")} if vo_path else None,
+        "voiceover_skipped": voiceover_skipped,
         "metadata": meta,
         "files": {k: bool(file_path(job["id"], k)) for k in ("video", "srt", "voiceover", "metadata")},
         "llm": plan.get("llm"),

@@ -12,12 +12,13 @@ from __future__ import annotations
 
 import logging
 import re
+import textwrap
 from typing import Any, Dict, List, Optional
 
 try:
-    from backend.services.llm_router import LLMResult, llm_router
+    from backend.services.llm_router import llm_router
 except (ModuleNotFoundError, ImportError):  # pragma: no cover
-    from services.llm_router import LLMResult, llm_router  # type: ignore
+    from services.llm_router import llm_router  # type: ignore
 
 from .options import LANG_BY_ID
 
@@ -25,6 +26,9 @@ log = logging.getLogger(__name__)
 
 URL_RE = re.compile(r"https?://[^\s<>\"')\]]+", re.I)
 TAGS_MAX = 500
+SCRIPT_LINE_MAX = 400
+MIN_FALLBACK_VOICEOVER_SECONDS = 2.5
+FALLBACK_SCRIPT_SOURCE = "fallback:script_builder"
 
 
 class PlanError(Exception):
@@ -131,7 +135,7 @@ def validate_script(obj: Dict[str, Any], duration: float, need_lines: bool) -> D
         st = max(0.2, min(st, duration - 1.0))
         if st <= last:
             st = last + 0.3
-        lines.append({"start": round(st, 2), "tts": tts[:400], "caption": cap[:400]})
+        lines.append({"start": round(st, 2), "tts": tts[:SCRIPT_LINE_MAX], "caption": cap[:SCRIPT_LINE_MAX]})
         last = st
     if need_lines and not lines:
         raise PlanError("The AI did not return a usable voiceover script.")
@@ -161,16 +165,25 @@ def _fallback_script(*, brief: str, channel: str, lang: str, caption_script: str
             "lines": []
         }
 
-    source_text = user_script.strip() or brief.strip() or transcript.strip() or "Watch this incredible video clip until the end. Like and subscribe for more."
-    raw_sentences = [s.strip() for s in re.split(r'[.\n!?]+', source_text) if len(s.strip()) > 2]
-    if not raw_sentences:
-        raw_sentences = ["Check out what happens in this clip", "Follow and subscribe for more updates"]
+    custom_script = user_script.strip()
+    if custom_script:
+        raw_sentences = [
+            chunk
+            for line in custom_script.splitlines()
+            for sentence in re.findall(r""".+?(?:[.!?。！？]+["'”’»）)\]]*(?=\s|$)|$)""", line)
+            for chunk in textwrap.wrap(_clean_line(sentence), width=SCRIPT_LINE_MAX, break_on_hyphens=False)
+        ]
+    else:
+        source_text = brief.strip() or transcript.strip() or "Watch this incredible video clip until the end. Like and subscribe for more."
+        raw_sentences = [s.strip() for s in re.split(r'[.\n!?]+', source_text) if len(s.strip()) > 2]
+        if not raw_sentences:
+            raw_sentences = ["Check out what happens in this clip", "Follow and subscribe for more updates"]
 
     wps = _words_per_second(lang)
     lines = []
     cur_t = 0.5
     for s in raw_sentences:
-        if cur_t >= duration - 2.0:
+        if not custom_script and cur_t >= duration - 2.0:
             break
         word_count = max(1, len(s.split()))
         line_dur = max(1.5, min(4.5, word_count / wps))
@@ -183,7 +196,7 @@ def _fallback_script(*, brief: str, channel: str, lang: str, caption_script: str
         })
         cur_t += line_dur + 0.3
 
-    if cur_t < duration - 2.5:
+    if not custom_script and cur_t < duration - 2.5:
         cta_text = f"Subscribe to {channel}" if channel else "Follow for more daily videos"
         lines.append({
             "start": round(cur_t, 2),
@@ -232,17 +245,23 @@ async def plan_script(*, frames: List[bytes], frame_times: List[float], brief: s
         log.warning("AI script LLM provider failed, using fallback script builder: %s", e)
         obj = _fallback_script(brief=brief, channel=channel, lang=lang, caption_script=caption_script,
                                duration=duration, transcript=transcript, mode=mode, user_script=user_script)
-        res = LLMResult("", "fallback", "script_builder", 10)
+        source = FALLBACK_SCRIPT_SOURCE
+    else:
+        source = f"{res.provider}:{res.model}"
 
     try:
-        out = validate_script(obj, duration, need_lines=(mode != "original"))
+        need_lines = mode != "original" and (
+            source != FALLBACK_SCRIPT_SOURCE or duration > MIN_FALLBACK_VOICEOVER_SECONDS)
+        out = validate_script(obj, duration, need_lines=need_lines)
     except Exception as e:
         log.warning("Script validation failed on LLM output, building robust fallback: %s", e)
         fallback_obj = _fallback_script(brief=brief, channel=channel, lang=lang, caption_script=caption_script,
                                         duration=duration, transcript=transcript, mode=mode, user_script=user_script)
-        out = validate_script(fallback_obj, duration, need_lines=(mode != "original"))
+        out = validate_script(fallback_obj, duration, need_lines=(
+            mode != "original" and duration > MIN_FALLBACK_VOICEOVER_SECONDS))
+        source = FALLBACK_SCRIPT_SOURCE
 
-    out["llm"] = f"{res.provider}:{res.model}"
+    out["llm"] = source
     return out
 
 

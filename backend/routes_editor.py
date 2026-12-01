@@ -437,12 +437,16 @@ async def create_job_handler(request: Request) -> Response:
     # Billing travels with the job so a separate worker (or a restart) can refund a failure exactly once.
     ent = ("user", identity["user_id"]) if identity.get("authenticated") and identity.get("user_id") \
         else ("guest", identity.get("guest_id"))
-    job["billing"] = {"entity_type": ent[0], "entity_id": ent[1], "cost": cost}
+    feature_costs = {item["key"]: item["credits"] for item in quote["breakdown"]}
+    job["billing"] = {"entity_type": ent[0], "entity_id": ent[1], "cost": cost,
+                      **{f"{key}_cost": min(cost, feature_costs[key]) for key in ("script", "voice", "captions")}}
     pipeline.save_job(job)
 
     async def on_finish(j: Dict[str, Any]) -> None:
         if j.get("status") == "failed":
             refund_credit_for_job(identity, amount=cost, job_id=j["id"], reason="Pipeline render failed")
+        elif j.get("status") == "done":
+            pipeline.refund_unused_fallback_features(j)
 
     if pipeline.queue_mode() == "redis":
         try:

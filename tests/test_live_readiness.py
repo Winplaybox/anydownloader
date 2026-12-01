@@ -317,6 +317,16 @@ class TestWorker(unittest.TestCase):
         self.assertEqual(self._credits(), before + 2)
         self.assertEqual(self.r.llen(self.pipeline.PROCESSING_KEY), 0)
 
+    def test_orphaned_successful_fallback_refunds_only_script_fee_once(self):
+        job = self._job(cost=2)
+        before = self._credits()
+        job["billing"]["script_cost"] = 1
+        self.pipeline._update(job, status="done", result={"llm": "fallback:script_builder"})
+        self.r.lpush(self.pipeline.PROCESSING_KEY, job["id"])
+        self.worker.reap_orphans(self.r)
+        self.worker.settle(job)
+        self.assertEqual(self._credits(), before + 1)
+
     def test_orphan_is_requeued_then_failed_and_refunded(self):
         job = self._job(cost=1)
         before = self._credits()

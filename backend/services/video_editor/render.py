@@ -149,7 +149,7 @@ def _audio_chain(mode: str, has_orig: bool, has_vo: bool) -> Tuple[str, str]:
                     "[bg][sc]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=350[duck];"
                     "[vo][duck]amix=inputs=2:normalize=0:duration=longest[mix]", "[mix]")
         return vo + ";[sc]anullsink;[vo]anull[mix]", "[mix]"
-    if has_orig:
+    if has_orig and mode != "ai_replace":
         return "[0:a]aresample=48000,highpass=f=80[mix]", "[mix]"
     return "anullsrc=r=48000:cl=stereo[mix]", "[mix]"
 

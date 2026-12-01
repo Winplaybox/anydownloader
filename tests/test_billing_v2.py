@@ -17,6 +17,7 @@ from backend.routes_editor import calculate_quote
 from backend.routes_payments import payments_routes
 from backend.services import auth_service as auth, dodo_service
 from backend.services.billing import checkout, credit_ledger, entitlements, plans_catalog
+from backend.services.video_editor import pipeline
 
 
 @pytest.fixture
@@ -88,6 +89,36 @@ def test_auth_session_exposes_effective_v2_account_plan_and_balance(account):
     assert identity["entitlement"]["name"] == "Mini"
     assert identity["entitlement"]["max_res"] == 720
     assert identity["credits"] == 28
+
+
+@pytest.mark.parametrize(("status", "source", "skipped", "style", "expected_cost", "expected_refund"), [
+    ("done", "fallback:script_builder", False, "none", 3, 1),
+    ("done", "provider:model", False, "none", 3, 0),
+    ("failed", "fallback:script_builder", False, "none", 3, 3),
+    ("done", "fallback:script_builder", True, "pop", 4, 3),
+    ("done", "fallback:script_builder", True, "none", 3, 2),
+])
+def test_ai_mix_script_fee_settlement(account, monkeypatch, tmp_path, status, source, skipped, style,
+                                     expected_cost, expected_refund):
+    assert checkout.apply(event(intent(account, "v2_pack_20"), "pack"), mock=True)["ok"]
+    monkeypatch.setattr(pipeline, "WORK_DIR", str(tmp_path))
+    monkeypatch.setattr(pipeline, "queue_mode", lambda: "inline")
+    finishes = []
+    monkeypatch.setattr(pipeline, "start", lambda job, src, finish: finishes.append(finish))
+    client = TestClient(app, headers={"Origin": "https://ovd.winplaybox.in",
+                                      "Authorization": f"Bearer {auth.issue_session_jwt(account)}"})
+    response = client.post("/api/editor/jobs", data={"mode": "ai_mix", "brief": "Studio lighting",
+                            "caption_style": style, "overlays": "0"}, files={"file": ("clip.mp4", b"video", "video/mp4")})
+    assert response.status_code == 202, response.text
+    body = response.json()
+    cost = body["quote"]["total_cost"]
+    assert cost == expected_cost
+    assert balance() == 20 - cost
+    job = pipeline.load_job(body["job"]["id"])
+    job.update(status=status, result={"llm": source, "voiceover_skipped": skipped})
+    asyncio.run(finishes[0](job))
+    asyncio.run(finishes[0](job))
+    assert balance() == 20 - cost + expected_refund
 
 
 def test_checkout_rejects_stale_displayed_version(account, monkeypatch):
