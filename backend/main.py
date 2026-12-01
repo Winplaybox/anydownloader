@@ -102,6 +102,8 @@ try:
     from backend.routes_temp_media import routes_temp_media
     from backend.routes_auth import routes_auth
     from backend.routes_payments import payments_routes
+    from backend.routes_billing import routes_billing
+    from backend.routes_dashboard import routes_dashboard
     from backend.routes_autoclip import routes_autoclip, startup as _autoclip_startup
     from backend.routes_transcribe import routes_transcribe
 except (ModuleNotFoundError, ImportError):
@@ -117,6 +119,8 @@ except (ModuleNotFoundError, ImportError):
     from routes_temp_media import routes_temp_media
     from routes_auth import routes_auth
     from routes_payments import payments_routes
+    from routes_billing import routes_billing
+    from routes_dashboard import routes_dashboard
     from routes_autoclip import routes_autoclip, startup as _autoclip_startup
     from routes_transcribe import routes_transcribe  # type: ignore
 
@@ -2650,6 +2654,8 @@ class ClientAccessAuthMiddleware(BaseHTTPMiddleware):
         # OAuth sign-in redirects come from the platform (no allowed origin); the route checks its own signed state.
         if request.method == "GET" and request.url.path.startswith("/oauth/autopilot/"):
             return await call_next(request)
+        if re.fullmatch(r"/api/billing/mock/[0-9a-f]{32}", request.url.path):
+            return await call_next(request)
         # Temp media: GET/HEAD public for social bots, POST for authorized worker uploads (route checks auth)
         if request.url.path.startswith("/api/temp-media"):
             return await call_next(request)
@@ -4436,7 +4442,7 @@ routes = [
 ]
 
 
-routes = routes_autoclip + routes_transcribe + routes_admin_ops + routes_v2 + routes_analytics + routes_studio + routes_autopilot + routes_editor + routes_temp_media + routes_auth + payments_routes + routes
+routes = routes_autoclip + routes_transcribe + routes_admin_ops + routes_v2 + routes_analytics + routes_studio + routes_autopilot + routes_editor + routes_temp_media + routes_auth + payments_routes + routes_billing + routes_dashboard + routes
 
 # Order = outermost first: CORS -> Zero-Trust guard -> origin/extension gate
 middleware = [

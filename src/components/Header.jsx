@@ -317,6 +317,13 @@ export default function Header() {
                   </div>
 
                   <Link
+                    to="/dashboard"
+                    onClick={() => setProfileOpen(false)}
+                    className="mb-2 flex rounded-xl border border-[var(--border)] px-3 py-2 text-sm font-semibold"
+                  >
+                    Creator dashboard
+                  </Link>
+                  <Link
                     to="/pricing"
                     onClick={() => setProfileOpen(false)}
                     className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:opacity-95 text-black text-xs font-black flex items-center justify-center gap-2 shadow-md mb-2 cursor-pointer"

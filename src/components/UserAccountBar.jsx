@@ -89,6 +89,7 @@ export default function UserAccountBar({ session, onSessionUpdate }) {
       </div>
 
       <div className="flex items-center gap-2">
+        {isAuthenticated && <Link to="/dashboard" className="rounded-xl border border-[var(--border)] px-3 py-2 text-xs font-bold">Dashboard</Link>}
         <Link
           to="/pricing"
           className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:opacity-95 text-black text-xs font-black flex items-center gap-1.5 shadow-md shadow-orange-500/10 transition-all uppercase tracking-wide cursor-pointer"

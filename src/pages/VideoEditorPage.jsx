@@ -264,7 +264,7 @@ export default function VideoEditorPage() {
 
   const outOfQuota = quota && quota.remaining !== null && quota.remaining <= 0;
 
-  const quote = useMemo(() => {
+  const legacyQuote = useMemo(() => {
     // 1. Resolution Cost
     let resCost = 1;
     let resLabel = `${resolution}p SD Render`;
@@ -322,7 +322,29 @@ export default function VideoEditorPage() {
     };
   }, [resolution, mode, voice, showScript, ownScript, brief, captionStyle, overlays, session, quota]);
 
-  const canSubmit = file && !fileError && !submitting && !outOfQuota && (mode === 'original' || voice) && quote.canAfford && quote.resAllowed;
+  const modern = Boolean(session?.entitlement?.modern);
+  const [serverQuote, setServerQuote] = useState(null);
+  const quoteInput = JSON.stringify({ resolution, mode, voice, brief, script: showScript ? ownScript : '',
+    caption_style: captionStyle, overlays });
+  useEffect(() => {
+    if (!modern) return undefined;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => apiJson('/quote', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: quoteInput, signal: controller.signal,
+    }).then(data => setServerQuote({ input: quoteInput, data }))
+      .catch(() => { if (!controller.signal.aborted) setServerQuote({ input: quoteInput, error: 'Quote unavailable. Try adjusting the render settings.' }); }), 250);
+    return () => { clearTimeout(timeout); controller.abort(); };
+  }, [modern, quoteInput, session?.credits, quota?.remaining]);
+  const currentQuote = modern && serverQuote?.input === quoteInput ? serverQuote.data : null;
+  const quote = currentQuote ? {
+    totalCost: currentQuote.total_cost, userCredits: currentQuote.current_credits,
+    resAllowed: Number(resolution) <= currentQuote.user_max_resolution,
+    canAfford: currentQuote.unlimited || currentQuote.current_credits >= currentQuote.total_cost,
+    maxAllowedRes: currentQuote.user_max_resolution,
+    items: currentQuote.breakdown.map(row => ({ name: row.name, cost: currentQuote.unlimited ? 0 : row.credits, active: Boolean(row.credits) })),
+  } : legacyQuote;
+  const canSubmit = file && !fileError && !submitting && !outOfQuota && (mode === 'original' || voice) &&
+    (modern ? currentQuote?.can_render : quote.canAfford && quote.resAllowed);
 
   // ===================================================================================================
   return (
@@ -613,6 +635,8 @@ export default function VideoEditorPage() {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 text-xs">
+              {modern && !currentQuote && <p role="status">{serverQuote?.input === quoteInput && serverQuote.error ? serverQuote.error : 'Checking credit quote…'}</p>}
+              {currentQuote?.reason && <p role="status" className="text-[var(--negative)]">{currentQuote.reason}</p>}
               {quote.items.map((it, idx) => (
                 <div
                   key={idx}

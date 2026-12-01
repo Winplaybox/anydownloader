@@ -50,6 +50,10 @@ async def checkout_handler(request: Request) -> Response:
     currency = body.get("currency") or request.query_params.get("currency") or "INR"
 
     try:
+        if isinstance(plan_id, str) and plan_id.startswith("v2_"):
+            from backend.services.billing import checkout
+            session = await checkout.create(plan_id, str(currency).upper(), identity, return_url)
+            return JSONResponse(session, headers={"Cache-Control": "no-store"})
         session = await dodo_service.create_checkout_session(
             plan_id=plan_id,
             identity=identity,

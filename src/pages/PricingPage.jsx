@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import Catalogue from '../components/billing/Catalogue.jsx';
 import { Link } from 'react-router-dom';
 import { Crown, Check, Zap, Sparkles, Shield, Loader2, ArrowRight, Video, Flame, Film, HelpCircle, Clock, Gift, RefreshCw, Globe2, CreditCard } from 'lucide-react';
 
@@ -492,6 +493,7 @@ export default function PricingPage() {
 
   return (
     <div className="py-10 sm:py-16 max-w-7xl mx-auto px-4 sm:px-6">
+      <div className="mb-10 empty:hidden"><Catalogue optional /></div>
       {/* Header Banner */}
       <div className="text-center max-w-3xl mx-auto mb-10 sm:mb-12">
         <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-500 text-xs font-bold mb-4 uppercase tracking-wider">

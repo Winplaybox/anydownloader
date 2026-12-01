@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { RefreshCw, Lock, LogOut, Activity, Users, Download, Search, TriangleAlert, CircleCheck } from 'lucide-react';
 import { BACKEND_BASE } from '../utils/resolveMedia.js';
 
@@ -132,6 +133,7 @@ export default function AdminDashboardPage() {
       <div className="max-w-sm mx-auto px-4 py-20">
         <form onSubmit={signIn} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-[var(--shadow-2)] space-y-4">
           <div className="flex items-center gap-2 font-bold text-lg"><Lock className="w-5 h-5" />OVD dashboard</div>
+          <Link className="text-sm underline" to="/ovd-admin/billing/plans">Owner billing console</Link>
           <label className="block text-sm font-semibold">Username
             <input name="username" autoComplete="username" required value={user} onChange={(e) => setUser(e.target.value)}
               className="mt-1 w-full h-11 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 font-normal" />

@@ -1,0 +1,127 @@
+import asyncio
+import base64
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import hmac
+import json
+import time
+import uuid
+
+import pytest
+from starlette.applications import Starlette
+from starlette.testclient import TestClient
+
+from backend.main import app
+from backend.routes_admin_ops import routes_admin_ops
+from backend.routes_editor import calculate_quote
+from backend.routes_payments import payments_routes
+from backend.services import auth_service as auth, dodo_service
+from backend.services.billing import checkout, credit_ledger, entitlements, plans_catalog
+
+
+@pytest.fixture
+def account(monkeypatch, tmp_path):
+    monkeypatch.setattr(auth, "DB_PATH", str(tmp_path / "auth.db"))
+    monkeypatch.setattr(auth, "_db_ready", False)
+    monkeypatch.setenv("OVD_BILLING_V2_ENABLED", "1")
+    monkeypatch.setenv("WPB_ENABLE_MOCK_CHECKOUT", "1")
+    monkeypatch.setattr(dodo_service, "DODO_API_KEY", "")
+    auth._init_db(force=True)
+    user = "v2-user"
+    with auth._connect(immediate=True) as conn:
+        conn.execute("""INSERT INTO users (id,email,name,credits,last_daily_reset,email_verified)
+            VALUES (?,?,?,0,?,1)""", (user, "customer@example.test", "Customer", time.time()))
+    return {"authenticated": True, "user_id": user, "email": "customer@example.test"}
+
+
+def intent(account, plan):
+    return asyncio.run(checkout.create(plan, "INR", account, None))["checkout_url"].split("/")[-1]
+
+
+def event(ref, payment, kind="payment.succeeded", **data):
+    return {"type": kind, "data": {"payment_id": payment, "metadata": {"app": "ovd_editor_v2", "checkout_ref": ref}, **data}}
+
+
+def balance():
+    with auth._connect() as conn:
+        return conn.execute("SELECT credits FROM users WHERE id='v2-user'").fetchone()["credits"]
+
+
+def test_mock_checkout_confirmation_works_with_origin_middleware(account, monkeypatch):
+    ref = intent(account, "v2_pack_5")
+    client = TestClient(app, follow_redirects=False)
+    path = f"/api/billing/mock/{ref}"
+    assert client.get(path).status_code == 200
+    response = client.post(path)
+    assert response.status_code == 303
+    assert response.headers["location"].endswith("/dashboard/billing")
+    assert balance() == 5
+    monkeypatch.delenv("WPB_ENABLE_MOCK_CHECKOUT")
+    assert client.post(path).status_code == 404
+
+
+def test_parallel_holds_and_refund_only_unspent_payment_credits(account):
+    first, second = intent(account, "v2_pack_5"), intent(account, "v2_pack_5")
+    checkout.apply(event(first, "first"), mock=True)
+    checkout.apply(event(second, "second"), mock=True)
+    with ThreadPoolExecutor(2) as pool:
+        outcomes = list(pool.map(lambda job: auth.deduct_credit_for_job(account, 7, job), ("job-a", "job-b")))
+    assert outcomes.count(True) == 1
+    assert balance() == 3
+    assert checkout.apply(event(first, "first", "refund.succeeded"), mock=True)["action"] == "reversed"
+    assert balance() == 3
+    job = ("job-a", "job-b")[outcomes.index(True)]
+    assert auth.refund_credit_for_job(account, 7, job)
+    assert not auth.refund_credit_for_job(account, 7, job)
+    assert balance() == 5
+
+
+def test_yearly_monthly_reset_keeps_packs_and_paid_snapshot(account):
+    checkout.apply(event(intent(account, "v2_pack_5"), "pack"), mock=True)
+    yearly = intent(account, "v2_mini_yearly")
+    v1 = next(p for p in plans_catalog.offers(admin=True) if p["id"] == "v2_mini_yearly")
+    plans_catalog.save(dict(v1, credits=99), "owner@example.test")
+    checkout.apply(event(yearly, "year"), mock=True)
+    assert balance() == 13
+    now = time.time()
+    with auth._connect(immediate=True) as conn:
+        credit_ledger.refresh(conn, account["user_id"], credit_ledger.add_months(now, 1) + 1)
+    assert balance() == 13
+    assert checkout.apply(event(yearly, "year", "refund.succeeded"), mock=True)["action"] == "reversed"
+    assert balance() == 5
+
+
+def test_signed_webhook_payment_replayed_once(account, monkeypatch):
+    ref = intent(account, "v2_pack_5")
+    body = json.dumps(event(ref, "live-example", total_amount=2900, currency="INR")).encode()
+    secret = b"test-only-v2-webhook-secret"
+    monkeypatch.setenv("DODO_PAYMENTS_WEBHOOK_SECRET", "whsec_" + base64.b64encode(secret).decode())
+    client = TestClient(Starlette(routes=payments_routes))
+
+    def send(webhook_id):
+        ts = str(int(time.time()))
+        signature = hmac.new(secret, f"{webhook_id}.{ts}.".encode() + body, hashlib.sha256).digest()
+        return client.post("/api/payments/dodo/webhook", content=body, headers={
+            "webhook-id": webhook_id, "webhook-timestamp": ts, "webhook-signature": "v1," + base64.b64encode(signature).decode(),
+        })
+
+    webhook_id = uuid.uuid4().hex
+    assert send(webhook_id).status_code == 200
+    assert send(webhook_id).json()["duplicate"] is True
+    assert send(uuid.uuid4().hex).status_code == 200
+    assert balance() == 5
+
+
+def test_entitlements_quote_and_owner_only_admin(account):
+    guest = entitlements.for_editor({"is_guest": True, "plan": "free", "credits": 20})
+    assert guest["max_resolution"] == 720 and guest["entitlement"]["watermark"]
+    quote = calculate_quote({"resolution": 720, "mode": "ai_replace", "voice": "em_alex"}, guest)
+    assert not quote["can_render"] and "premium" in quote["reason"]
+    owner = dict(id=account["user_id"], email="sagarsuthar530@gmail.com", email_verified=True)
+    entitlement = entitlements.for_user(owner, auth.get_plan("free"))
+    assert entitlement["unlimited"] and entitlement["max_res"] == 4320 and not entitlement["watermark"]
+    assert calculate_quote({"resolution": 4320}, {"max_resolution": 4320, "entitlement": entitlement})["total_cost"] == 0
+    client = TestClient(Starlette(routes=routes_admin_ops))
+    for tab in ("plans", "payments", "users", "voices", "audit"):
+        assert client.get("/api/admin/billing/" + tab).status_code == 403
+        assert client.post("/api/admin/billing/" + tab, json={}).status_code == 403
