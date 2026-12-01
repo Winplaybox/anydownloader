@@ -121,9 +121,12 @@ def apply(event, mock=False):
             event_at = _iso_to_epoch(event.get("timestamp")) or now
             next_billing_at = _iso_to_epoch(data.get("next_billing_date"))
             if recurring:
-                conn.execute("""INSERT INTO subscriptions (subscription_id,entity_type,entity_id,plan_id,status,updated_at)
-                  VALUES (?,'user',?,?, 'active',?) ON CONFLICT(subscription_id) DO NOTHING""",
-                             (sub, user, offer["id"], _iso_to_epoch(event.get("timestamp")) or 0))
+                if mock:
+                    next_billing_at = credit_ledger.add_months(now, 12 if offer["cadence"] == "yearly" else 1)
+                conn.execute("""INSERT INTO subscriptions (subscription_id,entity_type,entity_id,plan_id,status,next_billing_at,updated_at)
+                  VALUES (?,'user',?,?, 'active',?,?) ON CONFLICT(subscription_id) DO UPDATE
+                  SET next_billing_at=excluded.next_billing_at WHERE ? AND subscriptions.status='active'""",
+                             (sub, user, offer["id"], next_billing_at, _iso_to_epoch(event.get("timestamp")) or 0, mock))
                 if not next_billing_at:
                     row = conn.execute("SELECT next_billing_at FROM subscriptions WHERE subscription_id=?", (sub,)).fetchone()
                     next_billing_at = row["next_billing_at"]

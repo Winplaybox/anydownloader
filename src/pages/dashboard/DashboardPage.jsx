@@ -102,9 +102,9 @@ function DashboardSession() {
             {message && <p role="status">{message}</p>}
             {!subscriptions.length && <p>No subscriptions yet.</p>}
             {subscriptions.map(row => <div className="border-t border-[var(--border)] pt-3" key={row.subscription_id}>
-              <p><strong>{row.plan_id}</strong> · {row.status} · renews {date(row.next_billing_at)}</p>
+              <p><strong>{row.plan_id}</strong> · {row.status}{row.status === 'active' && row.next_billing_at ? ` · renews ${date(row.next_billing_at)}` : ''}</p>
               <div className="mt-2 flex flex-wrap gap-2">
-                {row.portal && <button className={secondary} disabled={busy} onClick={() => manage(row, 'portal')}>Manage in Dodo</button>}
+                {Boolean(row.portal) && <button className={secondary} disabled={busy} onClick={() => manage(row, 'portal')}>Manage in Dodo</button>}
                 {['active', 'past_due'].includes(row.status) && <button className={secondary} disabled={busy} onClick={() => manage(row, 'cancel')}>Cancel renewal</button>}
               </div>
             </div>)}

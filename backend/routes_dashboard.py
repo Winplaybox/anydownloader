@@ -33,7 +33,9 @@ async def dashboard(request):
         out["ledger"] = auth.get_credit_history("user", user, limit=100)
     if section in ("overview", "billing"):
         with auth._connect() as conn:
-            out["subscriptions"] = [dict(r) for r in conn.execute("""SELECT s.subscription_id,s.plan_id,s.status,s.next_billing_at,
+            out["subscriptions"] = [dict(r) for r in conn.execute("""SELECT s.subscription_id,s.plan_id,s.status,
+                 COALESCE(s.next_billing_at, CASE WHEN s.subscription_id GLOB 'mock_*' THEN
+                 (SELECT MAX(l.ends_at) FROM ovd_credit_lots l WHERE l.payment_id=i.initial_payment) END) AS next_billing_at,
                  (i.provider_customer IS NOT NULL) AS portal FROM subscriptions s LEFT JOIN ovd_checkout_intents i
                  ON i.subscription_id=s.subscription_id WHERE s.entity_type='user' AND s.entity_id=? ORDER BY s.updated_at DESC LIMIT 50""", (user,))]
             if section == "billing":

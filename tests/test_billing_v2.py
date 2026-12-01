@@ -96,6 +96,20 @@ def test_offer_maximum_resolution_must_match_render_preset(account):
     assert plans_catalog.save(dict(offer, max_res=1080), "owner@example.test")["max_res"] == 1080
 
 
+def test_mock_subscription_exposes_renewal_date(account, monkeypatch):
+    from backend.routes_dashboard import routes_dashboard
+
+    ref = intent(account, "v2_mini_monthly")
+    assert checkout.apply(event(ref, "monthly"), mock=True)["ok"]
+    monkeypatch.setattr(auth, "resolve_request_identity", lambda *args, **kwargs: account)
+    client = TestClient(Starlette(routes=routes_dashboard))
+    rows = client.get("/api/dashboard/billing").json()["subscriptions"]
+    assert rows[0]["next_billing_at"] > time.time()
+    with auth._connect(immediate=True) as conn:
+        conn.execute("UPDATE subscriptions SET next_billing_at=NULL")
+    assert client.get("/api/dashboard/billing").json()["subscriptions"][0]["next_billing_at"] == rows[0]["next_billing_at"]
+
+
 @pytest.mark.parametrize("lifecycle_first", [False, True])
 def test_monthly_expiry_matches_provider_billing_date(account, lifecycle_first):
     from datetime import datetime, timezone
