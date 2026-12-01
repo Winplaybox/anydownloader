@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Mic, Square, Upload, Link2, Loader2, Copy, Check, FileText, FileType2, Captions, Share2, Sparkles, Languages,
-  Trash2, History, ListChecks, Mail, Wand2, AlignLeft, Hash, Heading, X,
+  Trash2, History, ListChecks, Mail, Wand2, AlignLeft, Hash, Heading, X, ClipboardPaste, ChevronDown,
 } from 'lucide-react';
 import { startUpload, startLink, pollJob, runAi } from '../utils/transcribeApi.js';
 import { resolveMedia } from '../utils/resolveMedia.js';
@@ -9,6 +9,7 @@ import { toSrt, toVtt, toTimestamped, toDocx, download, safeName, clock } from '
 import { SPOKEN_LANGUAGES, TRANSLATE_LANGUAGES } from '../data/transcribeTools.js';
 
 const HISTORY_KEY = 'ovd_voice_history';
+const RESOLVE_FIRST = /instagram\.com|tiktok\.com|facebook\.com|fb\.watch|threads\.(net|com)|(twitter|x)\.com|pinterest\.|pin\.it|reddit\.com|snapchat\.com/i;
 const STAGES = { queued: 'Waiting in line', preparing: 'Preparing', downloading: 'Downloading', extracting: 'Reading audio', transcribing: 'Transcribing', uploading: 'Uploading' };
 const AI = [
   ['summary', 'Summary', Sparkles], ['bullets', 'Notes', AlignLeft], ['action_items', 'Action items', ListChecks],
@@ -18,13 +19,15 @@ const AI = [
 const loadHistory = () => { try { return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]'); } catch { return []; } };
 const saveHistory = (h) => { try { localStorage.setItem(HISTORY_KEY, JSON.stringify(h.slice(0, 30))); } catch { /* quota */ } };
 
-function findMediaUrl(node, depth = 0) {
-  if (!node || depth > 6 || typeof node !== 'object') return '';
-  if (Array.isArray(node)) { for (const n of node) { const u = findMediaUrl(n, depth + 1); if (u) return u; } return ''; }
-  const u = node.downloadUrl || node.url;
-  if (node.kind === 'video' && node.hasAudio !== false && typeof u === 'string' && u.startsWith('https://')) return u;
-  for (const v of Object.values(node)) { const r = findMediaUrl(v, depth + 1); if (r) return r; }
-  return '';
+// Our resolver returns signed variant tokens (served via /api/download?token=); the server turns them back into the CDN file.
+function findMedia(node, depth = 0) {
+  if (!node || depth > 6 || typeof node !== 'object') return null;
+  if (Array.isArray(node)) { for (const n of node) { const m = findMedia(n, depth + 1); if (m) return m; } return null; }
+  const pick = (v) => (/^https:\/\//.test(v?.downloadUrl || '') ? { mediaUrl: v.downloadUrl } : v?.token ? { mediaToken: v.token } : null);
+  const variant = (node.videos || []).find((v) => v && v.hasAudio !== false && !v.needsMerge) || (node.audios || [])[0];
+  if (variant) return pick(variant);
+  for (const v of Object.values(node)) { const m = findMedia(v, depth + 1); if (m) return m; }
+  return null;
 }
 
 function Btn({ onClick, icon: Icon, children, primary, disabled, title }) {
@@ -92,22 +95,21 @@ export default function TranscribeTool({ mode = 'record', accept, placeholder })
   const transcribeLink = async () => {
     const url = link.trim();
     if (!url) { setError('Paste a link first.'); return; }
-    setError(''); setResult(null); setBusy({ stage: 'queued', progress: 0 });
+    setError(''); setResult(null); setBusy({ stage: 'preparing', progress: 2 });
     try {
-      let job, token;
-      try {
-        ({ job, token } = await startLink(url, language));
-        finish(await pollJob(job.id, token, { onProgress: track }), url);
-      } catch (first) {
-        if (first.code === 'BadLink' || first.code === 'Unavailable' || first.code === 'DailyLimit' || first.code === 'Busy') throw first;
-        // Our downloader often reaches posts yt-dlp can't (Instagram, TikTok): retry with its direct media file.
+      // Social posts: get the direct media file from our fast downloader first, so the server skips yt-dlp.
+      let media = null;
+      if (RESOLVE_FIRST.test(url) && !/(twitter|x)\.com\/.*\/video\/\d+/i.test(url)) { // indexed X posts: let yt-dlp pick the exact video
         const r = await resolveMedia(url).catch(() => null);
-        const mediaUrl = findMediaUrl(r?.data);
-        if (!mediaUrl) throw first;
-        ({ job, token } = await startLink(url, language, mediaUrl));
-        finish(await pollJob(job.id, token, { onProgress: track }), url);
+        media = findMedia(r?.data);
       }
+      const { job, token } = await startLink(url, language, media);
+      finish(await pollJob(job.id, token, { onProgress: track }), url);
     } catch (e) { setBusy(null); setError(e.message); }
+  };
+
+  const pasteLink = async () => {
+    try { const t = (await navigator.clipboard.readText()).trim(); if (t) { setLink(t); setError(''); } } catch { /* permission denied */ }
   };
 
   // Files shared to the installed app (Android share sheet) arrive via the service worker cache.
@@ -195,35 +197,36 @@ export default function TranscribeTool({ mode = 'record', accept, placeholder })
   const segs = result?.segments || [];
   const name = safeName(result?.title);
   const paragraphs = text.split(/\n+/).filter(Boolean);
-  const tabs = [['record', 'Record', Mic], ['upload', 'Upload file', Upload], ['link', 'Paste link', Link2]];
+  const tabs = [['record', 'Record', Mic], ['upload', 'Upload', Upload], ['link', 'Link', Link2]];
 
   return (
     <div className="w-full">
-      <div className="rounded-[var(--r-lg)] border border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-1)] p-4 sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div role="tablist" className="inline-flex p-1 rounded-xl bg-[var(--bg-alt)]">
+      <div className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-2)] p-3 sm:p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div role="tablist" className="grid grid-cols-3 sm:inline-flex w-full sm:w-auto p-1 rounded-2xl bg-[var(--bg-alt)]">
             {tabs.map(([id, label, Icon]) => (
               <button key={id} role="tab" type="button" aria-selected={tab === id} onClick={() => { if (!rec) { setTab(id); setError(''); } }}
-                className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-lg text-sm font-semibold cursor-pointer ${tab === id ? 'bg-[var(--surface)] text-[var(--text)] shadow-sm' : 'text-[var(--text-muted)]'}`}>
-                <Icon className="w-4 h-4" />{label}
+                className={`inline-flex items-center justify-center gap-1.5 h-11 px-2 sm:px-4 rounded-xl text-[13px] sm:text-sm font-semibold whitespace-nowrap transition-all cursor-pointer ${tab === id ? 'bg-[var(--primary)] text-[var(--on-primary)] shadow-[var(--shadow-1)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
+                <Icon className="w-4 h-4 shrink-0" />{label}
               </button>
             ))}
           </div>
-          <label className="flex items-center gap-2 text-sm text-[var(--text-muted)]">
-            <Languages className="w-4 h-4" />
+          <label className="relative flex items-center w-full sm:w-56">
+            <Languages className="absolute left-3 w-4 h-4 text-[var(--text-muted)] pointer-events-none" />
             <select value={language} onChange={(e) => setLanguage(e.target.value)} disabled={!!busy || !!rec} aria-label="Spoken language"
-              className="h-9 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] px-2 text-sm">
-              {SPOKEN_LANGUAGES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              className="w-full h-11 appearance-none rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] pl-9 pr-8 text-sm font-medium cursor-pointer">
+              {SPOKEN_LANGUAGES.map(([v, l]) => <option key={v} value={v}>{v === 'auto' ? 'Language: auto-detect' : l}</option>)}
             </select>
+            <ChevronDown className="absolute right-3 w-4 h-4 text-[var(--text-muted)] pointer-events-none" />
           </label>
         </div>
 
         <div className="mt-5">
           {tab === 'record' && (
-            <div className="flex flex-col items-center text-center py-4">
+            <div className="flex flex-col items-center text-center py-6">
               <button type="button" onClick={rec ? stopRec : startRec} disabled={!!busy}
                 aria-label={rec ? 'Stop recording' : 'Start recording'}
-                className={`w-24 h-24 rounded-full grid place-items-center text-white shadow-[var(--shadow-2)] transition-transform active:scale-95 disabled:opacity-50 cursor-pointer ${rec ? 'bg-[var(--negative)] animate-pulse' : 'bg-[var(--primary)]'}`}>
+                className={`w-28 h-28 rounded-full grid place-items-center text-white transition-transform hover:scale-105 active:scale-95 disabled:opacity-50 cursor-pointer ring-8 ${rec ? 'bg-[var(--negative)] ring-[var(--negative-bg)] animate-pulse' : 'bg-[var(--primary)] ring-[var(--bg-alt)] shadow-[var(--shadow-2)]'}`}>
                 {rec ? <Square className="w-9 h-9 text-white" fill="currentColor" /> : <Mic className="w-10 h-10 text-[var(--on-primary)]" />}
               </button>
               <p className="mt-3 font-semibold text-[var(--text)]">{rec ? `Recording ${clock(elapsed)} - tap to stop` : 'Tap to record'}</p>
@@ -250,22 +253,32 @@ export default function TranscribeTool({ mode = 'record', accept, placeholder })
           )}
 
           {tab === 'link' && (
-            <form onSubmit={(e) => { e.preventDefault(); transcribeLink(); }} className="flex flex-col sm:flex-row gap-2">
-              <input type="url" inputMode="url" value={link} onChange={(e) => setLink(e.target.value)} required
-                placeholder={placeholder || 'Paste a YouTube, Instagram, TikTok, Facebook or X video link'}
-                className="flex-1 h-12 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-4 text-[var(--text)] outline-none focus:shadow-[var(--glow)]" />
-              <button type="submit" disabled={!!busy} className="h-12 px-6 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] font-semibold disabled:opacity-50 cursor-pointer">Transcribe</button>
+            <form onSubmit={(e) => { e.preventDefault(); transcribeLink(); }} className="flex flex-col gap-3">
+              <div className="flex items-center gap-2 rounded-2xl border-2 border-[var(--border)] bg-[var(--bg)] pl-4 pr-2 h-14 focus-within:border-[var(--text)] transition-colors">
+                <Link2 className="w-5 h-5 shrink-0 text-[var(--text-muted)]" />
+                <input type="url" inputMode="url" value={link} onChange={(e) => setLink(e.target.value)} required aria-label="Video link"
+                  placeholder={placeholder || 'Paste a YouTube, Instagram, TikTok or X link'}
+                  className="flex-1 min-w-0 h-full bg-transparent text-[15px] text-[var(--text)] outline-none placeholder:text-[var(--text-muted)]" />
+                {link ? (
+                  <button type="button" aria-label="Clear link" onClick={() => { setLink(''); setError(''); }} className="p-2 rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-alt)] cursor-pointer"><X className="w-4 h-4" /></button>
+                ) : (
+                  <button type="button" onClick={pasteLink} className="inline-flex items-center gap-1.5 h-10 px-3 rounded-xl bg-[var(--bg-alt)] text-sm font-semibold text-[var(--text)] cursor-pointer"><ClipboardPaste className="w-4 h-4" />Paste</button>
+                )}
+              </div>
+              <button type="submit" disabled={!!busy} className="inline-flex items-center justify-center gap-2 h-14 rounded-2xl bg-[var(--primary)] text-[var(--on-primary)] text-base font-bold shadow-[var(--shadow-1)] hover:opacity-90 disabled:opacity-50 cursor-pointer">
+                {busy ? <Loader2 className="w-5 h-5 animate-spin" /> : <Sparkles className="w-5 h-5" />}{busy ? 'Working...' : 'Transcribe'}
+              </button>
             </form>
           )}
         </div>
 
         {busy && (
-          <div className="mt-5" aria-live="polite">
+          <div className="mt-5 rounded-2xl bg-[var(--bg-alt)] p-4" aria-live="polite">
             <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]"><Loader2 className="w-4 h-4 animate-spin" />{STAGES[busy.stage] || 'Working'}... {busy.progress}%</div>
             <div className="mt-2 h-2 rounded-full bg-[var(--bg-alt)] overflow-hidden"><div className="h-full bg-[var(--primary)] transition-all" style={{ width: `${Math.max(3, busy.progress)}%` }} /></div>
           </div>
         )}
-        {error && <p role="alert" className="mt-4 rounded-xl bg-[var(--negative-bg)] text-[var(--negative)] px-4 py-3 text-sm font-medium">{error}</p>}
+        {error && <p role="alert" className="mt-4 flex items-start gap-2 rounded-2xl bg-[var(--negative-bg)] text-[var(--negative)] px-4 py-3 text-sm font-medium"><X className="w-4 h-4 mt-0.5 shrink-0" />{error}</p>}
       </div>
 
       {result && (

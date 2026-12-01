@@ -1,3 +1,4 @@
+import os
 import io
 import math
 import struct
@@ -143,3 +144,54 @@ def test_routes_are_mounted_and_upload_body_limit_allows_audio():
     from backend import main
     paths = {getattr(r, "path", "") for r in main.app.routes}
     assert {"/api/transcribe/jobs", "/api/transcribe/ai"} <= paths
+
+
+def test_resolver_token_is_used_before_ytdlp(client, monkeypatch):
+    from backend.utils import security
+
+    c, _ = client
+    monkeypatch.setattr(security, "DOWNLOAD_SECRET", "test-secret")
+    monkeypatch.setattr(security, "POSSIBLE_DOWNLOAD_SECRETS", ["test-secret"])
+    cdn = "https://scontent.cdninstagram.com/v/t50/reel.mp4"
+    got = {}
+
+    def fake_media(url, workdir):
+        got["url"] = url
+        path = os.path.join(workdir, "source.media")
+        with open(path, "wb") as f:
+            f.write(_wav_bytes())
+        return path
+
+    def no_ytdlp(*a, **k):
+        raise AssertionError("yt-dlp should be skipped")
+
+    monkeypatch.setattr(tr, "_download_media_url", fake_media)
+    monkeypatch.setattr(tr, "_download_link", no_ytdlp)
+    r = c.post("/api/transcribe/jobs", json={"url": "https://www.instagram.com/reel/DfaGfXAivKv/?jplx=x",
+                                              "media_token": security.sign_download_token(cdn, "reel.mp4")})
+    assert r.status_code == 201, r.text
+    job = _poll(c, r.json()["job"]["id"], r.json()["token"])
+    assert job["status"] == "done" and got["url"] == cdn
+
+
+def test_hls_playlist_media_falls_back_to_ytdlp(client, monkeypatch):
+    c, _ = client
+
+    def playlist(url, workdir):
+        path = os.path.join(workdir, "source.media")
+        with open(path, "wb") as f:
+            f.write(b"#EXTM3U\n#EXTINF:4,\nseg0.ts\n")
+        return path
+
+    def ytdlp(url, workdir, progress):
+        path = os.path.join(workdir, "dl.wav")
+        with open(path, "wb") as f:
+            f.write(_wav_bytes())
+        return {"path": path, "title": "reel"}
+
+    monkeypatch.setattr(tr, "_download_media_url", playlist)
+    monkeypatch.setattr(tr, "_download_link", ytdlp)
+    r = c.post("/api/transcribe/jobs", json={"url": "https://www.instagram.com/reel/DfaGfXAivKv/",
+                                              "media_url": "https://scontent.cdninstagram.com/v/x.m3u8"})
+    assert r.status_code == 201, r.text
+    assert _poll(c, r.json()["job"]["id"], r.json()["token"])["status"] == "done"
