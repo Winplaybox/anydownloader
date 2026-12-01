@@ -146,6 +146,17 @@ class TestPlannerFallback(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual([line["tts"] for line in plan["lines"]], expected)
                     self.assertEqual([line["caption"] for line in plan["lines"]], expected)
 
+    async def test_custom_fallback_preserves_quoted_dialogue_and_wraps_overlong_sentences(self):
+        quotes = ['"Go!"', "“Turn left.”"] * 30
+        long_sentence = "keep walking " * 40 + "until the bridge"
+        script = " ".join(quotes + [long_sentence])
+        with patch.object(planner.llm_router, "complete_json_vision", side_effect=LLMError("all providers failed")):
+            plan = await planner.plan_script(frames=[], frame_times=[], brief="", channel="", lang="en-us",
+                caption_script="native", duration=180, transcript="", mode="ai_mix", user_script=script)
+        spoken = [line["tts"] for line in plan["lines"]]
+        self.assertEqual(spoken[:len(quotes)], quotes)
+        self.assertEqual(" ".join(spoken), script)
+
     async def test_all_providers_fail_and_metadata_fallback_returns_a_plan(self):
         with patch.object(planner.llm_router, "complete_json", side_effect=LLMError("all providers failed")):
             plan = await planner.plan_metadata(brief="Studio lighting", channel="", lang="en-us",

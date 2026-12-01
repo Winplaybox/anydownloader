@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import re
+import textwrap
 from typing import Any, Dict, List, Optional
 
 try:
@@ -25,6 +26,7 @@ log = logging.getLogger(__name__)
 
 URL_RE = re.compile(r"https?://[^\s<>\"')\]]+", re.I)
 TAGS_MAX = 500
+SCRIPT_LINE_MAX = 400
 MIN_FALLBACK_VOICEOVER_SECONDS = 2.5
 FALLBACK_SCRIPT_SOURCE = "fallback:script_builder"
 
@@ -133,7 +135,7 @@ def validate_script(obj: Dict[str, Any], duration: float, need_lines: bool) -> D
         st = max(0.2, min(st, duration - 1.0))
         if st <= last:
             st = last + 0.3
-        lines.append({"start": round(st, 2), "tts": tts[:400], "caption": cap[:400]})
+        lines.append({"start": round(st, 2), "tts": tts[:SCRIPT_LINE_MAX], "caption": cap[:SCRIPT_LINE_MAX]})
         last = st
     if need_lines and not lines:
         raise PlanError("The AI did not return a usable voiceover script.")
@@ -165,7 +167,12 @@ def _fallback_script(*, brief: str, channel: str, lang: str, caption_script: str
 
     custom_script = user_script.strip()
     if custom_script:
-        raw_sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", custom_script) if s.strip()]
+        raw_sentences = [
+            chunk
+            for line in custom_script.splitlines()
+            for sentence in re.findall(r""".+?(?:[.!?。！？]+["'”’»）)\]]*(?=\s|$)|$)""", line)
+            for chunk in textwrap.wrap(_clean_line(sentence), width=SCRIPT_LINE_MAX, break_on_hyphens=False)
+        ]
     else:
         source_text = brief.strip() or transcript.strip() or "Watch this incredible video clip until the end. Like and subscribe for more."
         raw_sentences = [s.strip() for s in re.split(r'[.\n!?]+', source_text) if len(s.strip()) > 2]
