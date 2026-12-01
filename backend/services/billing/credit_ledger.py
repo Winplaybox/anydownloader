@@ -21,17 +21,26 @@ def add_months(epoch, count):
     return date.replace(year=year, month=month+1, day=min(date.day, calendar.monthrange(year, month+1)[1])).timestamp()
 
 
-def schedule(conn, user, payment, offer, now):
+def schedule(conn, user, payment, offer, now, next_billing_at=None):
     cadence = offer["cadence"]
     months = 12 if cadence == "yearly" else 1
     for n in range(months):
         starts = now if n == 0 else add_months(now, n)
         ends = add_months(now, n+1) if cadence in ("monthly", "yearly") else None
+        if cadence == "monthly" and next_billing_at and next_billing_at > starts:
+            ends = next_billing_at
         lot = f"{payment}:{n}"
         conn.execute("INSERT INTO ovd_credit_lots VALUES (?,?,?,?,?,?,?)",
                      (lot, payment, user, offer["credits"], starts, ends, "active" if n == 0 else "pending"))
         if not n:
             auth._change_balance(conn, "user", user, offer["credits"], "payment_grant", payment, "OVD v2 " + offer["name"])
+
+
+def sync_monthly_expiry(conn, subscription, next_billing_at, event_at):
+    conn.execute("""UPDATE ovd_credit_lots SET ends_at=? WHERE state='active' AND starts_at<?
+      AND id=(SELECT payment_id || ':0' FROM payment_grants WHERE subscription_id=?
+        AND status='granted' AND created_at<=? ORDER BY created_at DESC LIMIT 1)""",
+                 (next_billing_at, next_billing_at, subscription, event_at))
 
 
 def refresh(conn, user, now=None):

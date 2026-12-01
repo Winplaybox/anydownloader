@@ -118,18 +118,23 @@ def apply(event, mock=False):
                              total != price and (type(tax) is not int or total - tax != price)):
                 return {"ok": False, "error": "payment_amount_mismatch", "retry": True}
             now = time.time()
+            event_at = _iso_to_epoch(event.get("timestamp")) or now
+            next_billing_at = _iso_to_epoch(data.get("next_billing_date"))
             if recurring:
                 conn.execute("""INSERT INTO subscriptions (subscription_id,entity_type,entity_id,plan_id,status,updated_at)
                   VALUES (?,'user',?,?, 'active',?) ON CONFLICT(subscription_id) DO NOTHING""",
                              (sub, user, offer["id"], _iso_to_epoch(event.get("timestamp")) or 0))
+                if not next_billing_at:
+                    row = conn.execute("SELECT next_billing_at FROM subscriptions WHERE subscription_id=?", (sub,)).fetchone()
+                    next_billing_at = row["next_billing_at"]
             conn.execute("""UPDATE ovd_checkout_intents SET initial_payment=COALESCE(initial_payment,?),
                 subscription_id=COALESCE(subscription_id,?), provider_customer=COALESCE(provider_customer,?)
                 WHERE id=?""", (payment, sub or None, (data.get("customer") or {}).get("customer_id"), intent["id"]))
             conn.execute("""INSERT INTO payment_grants (payment_id,entity_type,entity_id,plan_id,credits,subscription_id,
                   amount_minor,currency,created_at,updated_at) VALUES (?,'user',?,?,?,?,?,?,?,?)""",
-                         (payment, user, offer["id"], offer["credits"], sub or None, price if mock else total, currency, now, now))
+                         (payment, user, offer["id"], offer["credits"], sub or None, price if mock else total, currency, event_at, now))
             credit_ledger.refresh(conn, user, now)
-            credit_ledger.schedule(conn, user, payment, offer, now)
+            credit_ledger.schedule(conn, user, payment, offer, now, next_billing_at)
             return {"ok": True, "action": "granted"}
         if kind in ("refund.succeeded", "dispute.lost") and payment and not data.get("is_partial"):
             row = conn.execute("SELECT * FROM payment_grants WHERE payment_id=? AND entity_id=?", (payment, user)).fetchone()
@@ -149,8 +154,11 @@ def apply(event, mock=False):
             conn.execute("""UPDATE ovd_checkout_intents SET subscription_id=COALESCE(subscription_id,?),
                  provider_customer=COALESCE(provider_customer,?) WHERE id=?""",
                          (sub, (data.get("customer") or {}).get("customer_id"), intent["id"]))
-            conn.execute("""INSERT INTO subscriptions (subscription_id,entity_type,entity_id,plan_id,status,next_billing_at,updated_at)
+            next_billing_at = _iso_to_epoch(data.get("next_billing_date"))
+            updated = conn.execute("""INSERT INTO subscriptions (subscription_id,entity_type,entity_id,plan_id,status,next_billing_at,updated_at)
                VALUES (?,'user',?,?,?,?,?) ON CONFLICT(subscription_id) DO UPDATE SET status=excluded.status,
                next_billing_at=COALESCE(excluded.next_billing_at,subscriptions.next_billing_at),updated_at=excluded.updated_at
-               WHERE excluded.updated_at>=subscriptions.updated_at""", (sub, user, offer["id"], status, _iso_to_epoch(data.get("next_billing_date")), at))
+               WHERE excluded.updated_at>=subscriptions.updated_at""", (sub, user, offer["id"], status, next_billing_at, at))
+            if updated.rowcount and next_billing_at and offer["cadence"] == "monthly" and status in ("active", "past_due"):
+                credit_ledger.sync_monthly_expiry(conn, sub, next_billing_at, at)
         return {"ok": True, "action": "noted"}
