@@ -278,6 +278,10 @@ def _is_ours(data: Dict[str, Any], metadata: Dict[str, Any]) -> bool:
 async def process_webhook_event(event: Dict[str, Any]) -> Dict[str, Any]:
     """Applies one verified Dodo event. Credits are granted only by payment.succeeded (exactly once per payment);
     subscription events change plan status only, so a purchase is never credited twice."""
+    from backend.services.billing import checkout
+    modern = checkout.apply(event)
+    if modern is not None:
+        return modern
     event_type = str(event.get("type") or "")
     data = event.get("data") or {}
     metadata = data.get("metadata") or {}

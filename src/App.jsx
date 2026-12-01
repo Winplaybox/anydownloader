@@ -20,6 +20,8 @@ import SignUpPage from './pages/SignUpPage.jsx';
 import PaymentSuccessPage from './pages/PaymentSuccessPage.jsx';
 import YouTubeSubscribeLinkPage from './pages/YouTubeSubscribeLinkPage.jsx';
 import AdminDashboardPage from './pages/AdminDashboardPage.jsx';
+import DashboardPage from './pages/dashboard/DashboardPage.jsx';
+import OwnerBillingPage from './pages/dashboard/OwnerBillingPage.jsx';
 import TranscribePage from './pages/TranscribePage.jsx';
 import { TRANSCRIBE_TOOLS, TRANSCRIBE_REDIRECTS } from './data/transcribeTools.js';
 import { TOOL_ROUTES, TOOL_REDIRECTS } from './data/toolRoutes.js';
@@ -71,6 +73,8 @@ export default function App() {
             <Route path="/dmca" element={<SecurityPage />} />
             <Route path="/contact" element={<ContactPage />} />
             <Route path="/ovd-admin" element={<AdminDashboardPage />} />
+            <Route path="/ovd-admin/billing/:tab?" element={<OwnerBillingPage />} />
+            <Route path="/dashboard/:section?" element={<DashboardPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
         </main>

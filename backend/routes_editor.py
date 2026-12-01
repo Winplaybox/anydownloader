@@ -26,6 +26,8 @@ from typing import Any, Dict, Tuple
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
+from backend.services import auth_service
+from backend.services.billing.entitlements import for_editor, voice_rule
 
 try:
     from backend.security.token_vault import store
@@ -73,9 +75,9 @@ def _day_keys(client_key: str, now: Optional[dt.datetime] = None) -> Tuple[str, 
     return f"wpb:editor:count:{day}:{client_key}", f"wpb:editor:refund:{day}:{client_key}", next_day
 
 
-def quota_status(request: Request) -> Dict[str, Any]:
-    identity = resolve_request_identity(request)
-    unlimited = authenticate_admin(request, allow_bearer_jwt=False)
+def quota_status(request: Request, identity: Dict[str, Any] | None = None) -> Dict[str, Any]:
+    identity = identity if identity is not None else for_editor(resolve_request_identity(request))
+    unlimited = (identity.get("entitlement") or {}).get("unlimited") or bool(authenticate_admin(request, allow_bearer_jwt=False))
     _, _, reset = _day_keys(_client_key(request))
     return {
         "limit": None if unlimited else identity.get("credits", DAILY_LIMIT),
@@ -125,11 +127,14 @@ def calculate_quote(settings: Dict[str, Any], identity: Dict[str, Any]) -> Dict[
     # 2. Voiceover & Audio Engine
     mode = str(settings.get("mode", "original")).lower().strip()
     voice = str(settings.get("voice", "") or "").strip()
-    if mode in ("ai_voiceover", "ai_mix"):
-        voice_cost = 1
+    modern = (identity.get("entitlement") or {}).get("modern")
+    ai_mode = mode in ("ai_voiceover", "ai_mix") or modern and mode == "ai_replace"
+    if ai_mode:
+        voice_cost, voice_error = voice_rule(dict(settings, mode=mode), identity)
         voice_label = f"AI Neural Voiceover ({voice or 'Standard'})"
     else:
         voice_cost = 0
+        voice_error = None
         voice_label = "Original Video Audio (No AI Voice)"
     breakdown.append({"key": "voice", "name": voice_label, "credits": voice_cost, "icon": "mic"})
 
@@ -139,7 +144,7 @@ def calculate_quote(settings: Dict[str, Any], identity: Dict[str, Any]) -> Dict[
     if own_script:
         script_cost = 0
         script_label = "Custom User Script (Zero AI Script Fee)"
-    elif mode in ("ai_voiceover", "ai_mix") and brief:
+    elif ai_mode and brief:
         if len(brief) > 250:
             script_cost = 1
             script_label = "Longform Viral AI Script & Prompting"
@@ -177,12 +182,18 @@ def calculate_quote(settings: Dict[str, Any], identity: Dict[str, Any]) -> Dict[
 
     can_render = True
     reason = None
-    if current_credits < total_cost:
+    unlimited = bool((identity.get("entitlement") or {}).get("unlimited"))
+    if unlimited:
+        total_cost = 0
+    if voice_error:
+        can_render = False
+        reason = voice_error
+    elif current_credits < total_cost:
         can_render = False
         reason = f"Insufficient credits. This render with selected features requires {total_cost} credit(s), you have {current_credits}."
     elif height > user_max_res:
         can_render = False
-        reason = f"Your current plan ({identity.get('plan_name', 'Free')}) supports up to {user_max_res}p. Free trial gives up to 480p SD. Upgrade to unlock {height}p."
+        reason = f"Your current plan ({identity.get('plan_name', 'Free')}) supports up to {user_max_res}p. Upgrade to unlock {height}p."
 
     return {
         "ok": True,
@@ -194,6 +205,7 @@ def calculate_quote(settings: Dict[str, Any], identity: Dict[str, Any]) -> Dict[
         "balance_after": max(0, current_credits - total_cost),
         "can_render": can_render,
         "reason": reason,
+        "unlimited": unlimited,
         "plan": identity.get("plan", "free"),
         "user_max_resolution": user_max_res
     }
@@ -203,24 +215,24 @@ def calculate_quote(settings: Dict[str, Any], identity: Dict[str, Any]) -> Dict[
 # Handlers
 # --------------------------------------------------------------------------- #
 async def options_handler(request: Request) -> Response:
-    identity = resolve_request_identity(request)
+    identity = for_editor(resolve_request_identity(request))
     return JSONResponse({
         "ok": True,
         **opts.public_options(),
         "identity": identity,
-        "quota": quota_status(request),
+        "quota": quota_status(request, identity),
         "limits": {"max_seconds": identity.get("max_duration", pipeline.MAX_DURATION), "max_upload_mb": MAX_UPLOAD_MB}
     }, headers=NO_STORE)
 
 
 async def quota_handler(request: Request) -> Response:
-    identity = resolve_request_identity(request)
-    return JSONResponse({"ok": True, "quota": quota_status(request), "identity": identity}, headers=NO_STORE)
+    identity = for_editor(resolve_request_identity(request))
+    return JSONResponse({"ok": True, "quota": quota_status(request, identity), "identity": identity}, headers=NO_STORE)
 
 
 async def quote_handler(request: Request) -> Response:
     """Pre-action credit cost quote."""
-    identity = resolve_request_identity(request)
+    identity = for_editor(resolve_request_identity(request))
     if request.method == "POST":
         try:
             body = await request.json()
@@ -228,7 +240,7 @@ async def quote_handler(request: Request) -> Response:
             body = {}
     else:
         body = dict(request.query_params)
-    quote = calculate_quote(body, identity)
+    quote = calculate_quote(body if isinstance(body, dict) else {}, identity)
     return JSONResponse(quote, headers=NO_STORE)
 
 
@@ -297,7 +309,6 @@ def _field(form: Any, name: str, default: str = "", max_len: int = 200) -> str:
     return str(v).strip()[:max_len]
 
 
-_RESOLUTIONS = ("480", "720", "1080", "1440", "1800", "2160", "4320")
 
 
 def _settings_from_form(form: Any) -> Tuple[Dict[str, Any], str]:
@@ -325,7 +336,7 @@ def _settings_from_form(form: Any) -> Tuple[Dict[str, Any], str]:
     if fmt not in ("vertical", "original"):
         fmt = "vertical"
     res = _field(form, "resolution", "480", 10).lower().rstrip("p")
-    if res not in _RESOLUTIONS:
+    if res not in opts.RESOLUTION_PRESETS:
         return {}, "Unsupported output resolution."
     return {
         "language": lang, "mode": mode, "caption_style": style, "voice": voice if mode != "original" else None,
@@ -347,15 +358,16 @@ async def create_job_handler(request: Request) -> Response:
     if cl and cl.isdigit() and int(cl) > (MAX_UPLOAD_MB + 1) * 1024 * 1024:
         return error(request, 413, "PayloadTooLarge", f"Video must be under {MAX_UPLOAD_MB} MB.")
 
-    ok, _ = rate_limit("editorpost", client_ip(request), 10, 3600)
-    if not ok:
+    identity = for_editor(resolve_request_identity(request))
+    entitlement = identity.get("entitlement") or {}
+    unlimited = bool(entitlement.get("unlimited"))
+    if not unlimited and not rate_limit("editorpost", client_ip(request), 10, 3600)[0]:
         return error(request, 429, "RateLimited", "Too many attempts, try again later.")
 
-    identity = resolve_request_identity(request)
     ck = identity.get("user_id") or identity.get("guest_id") or _client_key(request)
 
-    if _has_active_job(ck):
-        return error(request, 409, "JobInProgress", "You already have a video being edited. Please wait for it to finish.")
+    if not unlimited and _has_active_job(ck, entitlement.get("concurrency") or 1):
+        return error(request, 409, "JobInProgress", "Your plan’s active render limit was reached. Please wait for a job to finish.")
     if await asyncio.to_thread(pipeline.pending_count) >= pipeline.MAX_PENDING:
         resp = error(request, 503, "QueueFull", "The editor is busy right now. Please try again in a few minutes.")
         resp.headers["Retry-After"] = "120"
@@ -388,6 +400,8 @@ async def create_job_handler(request: Request) -> Response:
 
     # Plan limits are enforced by the server, not the browser.
     settings["max_seconds"] = float(min(float(identity.get("max_duration") or 30), pipeline.MAX_DURATION))
+    settings["watermark"] = bool(entitlement.get("watermark"))
+    settings["priority"] = bool(unlimited or entitlement.get("id", "").startswith(("v2_pro_", "v2_studio_")))
 
     # Initialize job
     job = pipeline.new_job(settings, ck)
@@ -448,15 +462,18 @@ async def create_job_handler(request: Request) -> Response:
     }, status_code=202, headers=NO_STORE)
 
 
-def _has_active_job(ck: str) -> bool:
+def _has_active_job(ck: str, limit: int = 1) -> bool:
     try:
         names = os.listdir(pipeline.WORK_DIR)
     except OSError:
         return False
+    active = 0
     for name in names:
         j = pipeline.load_job(name)
         if j and j.get("client") == ck and j.get("status") in ("queued", "running"):
-            return True
+            active += 1
+            if active >= limit:
+                return True
     return False
 
 
@@ -464,6 +481,11 @@ def _job_access_allowed(request: Request, job: Dict[str, Any]) -> bool:
     identity = resolve_request_identity(request)
     if job_owner_matches(job, identity, fallback_key=_client_key(request)):
         return True
+    if identity.get("authenticated") and str(job.get("client", "")).startswith("gst_"):
+        with auth_service._connect() as conn:
+            if conn.execute("SELECT 1 FROM guest_sessions WHERE guest_id=? AND converted_to_user_id=?",
+                            (job["client"], identity["user_id"])).fetchone():
+                return True
     return bool(authenticate_admin(request, allow_bearer_jwt=False))
 
 

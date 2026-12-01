@@ -12,6 +12,7 @@ from typing import Any, Dict
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
+from backend.services.billing import entitlements, plans_catalog
 
 try:
     from backend.security.zero_trust import admin_locked, authenticate_admin, client_ip, record_admin_failure
@@ -135,7 +136,64 @@ async def payments_recent(request: Request) -> Response:
     return JSONResponse({"ok": True, "grants": grants, "webhook_events": events, "subscriptions": subs}, headers=NO_STORE)
 
 
+async def billing_admin(request: Request) -> Response:
+    identity = auth_service.resolve_request_identity(request, create_guest=False)
+    if not entitlements.is_owner(identity):
+        return JSONResponse({"error": "Verified owner access required."}, status_code=403, headers=NO_STORE)
+    tab = request.path_params["tab"]
+    actor = identity["email"]
+    try:
+        if request.method == "POST":
+            if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
+                raise ValueError("Send application/json.")
+            body = await _json(request)
+            if tab == "plans":
+                return JSONResponse({"ok": True, "offer": plans_catalog.save(body, actor)}, headers=NO_STORE)
+            with auth_service._connect(immediate=True) as conn:
+                if tab == "users":
+                    target, amount, reason = str(body.get("user", "")).strip().lower(), body.get("amount"), str(body.get("reason", "")).strip()
+                    if type(amount) is not int or not 0 < amount <= 100_000 or not 4 <= len(reason) <= 180:
+                        raise ValueError("Provide a positive grant and a reason (4–180 characters).")
+                    row = conn.execute("SELECT id FROM users WHERE id=? OR email=? OR username=?", (target,target,target)).fetchone()
+                    if not row:
+                        raise ValueError("User not found.")
+                    auth_service._change_balance(conn, "user", row["id"], amount, "admin_grant", None, reason)
+                    plans_catalog.audit(conn, actor, "credit_grant", f"{row['id']}: +{amount} ({reason})")
+                elif tab == "voices":
+                    vid, tier, active, cost = (body.get(key) for key in ("id", "tier", "enabled", "credits"))
+                    from backend.services.video_editor.options import VOICE_BY_ID
+                    if vid not in VOICE_BY_ID or tier not in ("standard", "premium") or type(active) is not bool or type(cost) is not int or not 1 <= cost <= 50:
+                        raise ValueError("Invalid voice settings.")
+                    conn.execute("""INSERT INTO ovd_voice_overrides VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE
+                       SET tier=excluded.tier, enabled=excluded.enabled, credits=excluded.credits""", (vid,tier,active,cost))
+                    plans_catalog.audit(conn, actor, "voice_updated", vid)
+                else:
+                    return JSONResponse({"error": "Read-only section."}, status_code=405, headers=NO_STORE)
+            return JSONResponse({"ok": True}, headers=NO_STORE)
+        if tab == "plans":
+            rows = plans_catalog.offers(admin=True)
+        elif tab == "voices":
+            rows = entitlements.voices()
+        else:
+            with auth_service._connect() as conn:
+                if tab == "users":
+                    query = request.query_params.get("q", "").strip().lower()[:120]
+                    rows = conn.execute("""SELECT id,email,username,plan,credits FROM users
+                       WHERE instr(lower(email),?)>0 OR instr(username,?)>0 ORDER BY created_at DESC LIMIT 50""", (query,query))
+                elif tab == "payments":
+                    rows = conn.execute("SELECT * FROM payment_grants ORDER BY created_at DESC LIMIT 100")
+                elif tab == "audit":
+                    rows = conn.execute("SELECT * FROM ovd_billing_audit ORDER BY id DESC LIMIT 100")
+                else:
+                    return JSONResponse({"error": "Unknown admin section."}, status_code=404, headers=NO_STORE)
+                rows = [dict(row) for row in rows]
+        return JSONResponse({"ok": True, "rows": rows}, headers=NO_STORE)
+    except (ValueError, TypeError) as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400, headers=NO_STORE)
+
+
 routes_admin_ops = [
+    Route("/api/admin/billing/{tab}", billing_admin, methods=["GET", "POST"]),
     Route("/admin/ovd/service-tokens", tokens_list, methods=["GET"]),
     Route("/admin/ovd/service-tokens", tokens_create, methods=["POST"]),
     Route("/admin/ovd/service-tokens/{id}/revoke", tokens_revoke, methods=["POST"]),

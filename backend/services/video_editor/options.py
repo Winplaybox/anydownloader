@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
+RESOLUTION_PRESETS = ("480", "720", "1080", "1440", "1800", "2160", "4320")
+
 # --------------------------------------------------------------------------- #
 # Languages
 #   kokoro: Kokoro lang code (None = Kokoro can't speak it, Edge voices only)

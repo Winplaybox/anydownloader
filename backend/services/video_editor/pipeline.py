@@ -84,7 +84,11 @@ def enqueue(job: Dict[str, Any], src_path: str) -> None:
     job["source_path"] = src_path
     job.setdefault("attempts", 0)
     save_job(job)
-    redis_client().lpush(QUEUE_KEY, job["id"])
+    queue = redis_client()
+    if job.get("settings", {}).get("priority"):
+        queue.rpush(QUEUE_KEY, job["id"])
+    else:
+        queue.lpush(QUEUE_KEY, job["id"])
 
 
 def pending_count() -> int:
@@ -430,7 +434,8 @@ async def _process(job: Dict[str, Any], src_path: str) -> None:
 
     out_path = os.path.join(d, "final.mp4")
     rinfo = await asyncio.to_thread(render.render, src_path=src_path, src=info, out_path=out_path, ass_path=ass_path,
-                                    vo_path=vo_path, mode=mode, fmt=s["format"], duration=duration, target_res=target_res, progress=prog)
+                                    vo_path=vo_path, mode=mode, fmt=s["format"], duration=duration, target_res=target_res,
+                                    progress=prog, watermark=bool(s.get("watermark")))
     loud = await asyncio.to_thread(render.measure_loudness, out_path)
 
     # 7. metadata -------------------------------------------------------------------

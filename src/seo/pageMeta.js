@@ -34,6 +34,21 @@ const STATIC_META = {
   '/ovd-admin': { title: 'OVD Admin', description: 'Private dashboard.', noindex: true },
 };
 
+const DASHBOARD_TITLES = {
+  '/dashboard': 'Creator Dashboard',
+  '/dashboard/overview': 'Creator Dashboard',
+  '/dashboard/usage': 'Credit Usage',
+  '/dashboard/renders': 'Render History',
+  '/dashboard/billing': 'Billing',
+  '/dashboard/credits': 'Buy Credits',
+  '/ovd-admin/billing': 'Billing Operations',
+  '/ovd-admin/billing/plans': 'Plans & Prices',
+  '/ovd-admin/billing/users': 'Users & Credit Grants',
+  '/ovd-admin/billing/payments': 'Payments',
+  '/ovd-admin/billing/voices': 'Voices',
+  '/ovd-admin/billing/audit': 'Billing Audit',
+};
+
 function clip(text, max = 158) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
   if (t.length <= max) return t;
@@ -58,6 +73,12 @@ export function getPageMeta(pathname) {
   const voice = TRANSCRIBE_TOOLS.find((t) => t.path === clean);
   if (voice) return { title: `${voice.title} | OVD`, description: clip(voice.intro), canonical: SITE + voice.path };
   if (Object.hasOwn(STATIC_META, clean)) return { ...STATIC_META[clean], canonical: SITE + clean };
+  if (Object.hasOwn(DASHBOARD_TITLES, clean)) return {
+    title: `${DASHBOARD_TITLES[clean]} | OVD`,
+    description: 'Private OVD workspace.',
+    noindex: true,
+    canonical: SITE + clean,
+  };
   return {
     title: 'Page not found | OVD',
     description: 'This page does not exist. Paste a link on the OVD home page to download videos and photos.',

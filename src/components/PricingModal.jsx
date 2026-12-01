@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import Catalogue from './billing/Catalogue.jsx';
 import { X, Check, Zap, Sparkles, Shield, Loader2, ArrowRight, Crown, Clock, Globe2 } from 'lucide-react';
 import {
   MONTHLY_PLANS,
@@ -87,6 +88,7 @@ export default function PricingModal({ isOpen, onClose, userPlan = 'free', onPla
         >
           <X className="w-5 h-5" />
         </button>
+        <div className="mb-7 empty:hidden"><Catalogue optional /></div>
 
         <div className="text-center max-w-2xl mx-auto mb-6 sm:mb-8">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 text-amber-500 border border-amber-500/30 text-xs font-bold mb-3 uppercase tracking-wider">

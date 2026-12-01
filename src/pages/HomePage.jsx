@@ -15,6 +15,9 @@ export default function HomePage() {
           <ArrowRight className="w-4 h-4 shrink-0 ml-auto sm:ml-0" />
         </Link>
       </div>
+      <div className="mx-auto max-w-4xl px-4 pt-3 sm:px-6">
+        <Link to="/dashboard" className="text-sm font-semibold text-[var(--accent)] underline">Open creator dashboard</Link>
+      </div>
       <DownloaderPage
         title="Save any video or photo from a link"
         subtitle="Paste a link from YouTube, Instagram, TikTok, Facebook, X and more. Pick a quality and download. Free, with no sign-up."

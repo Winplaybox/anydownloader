@@ -195,6 +195,7 @@ export default function Header() {
     const freshGuest = { authenticated: false, is_guest: true, credits: 2, max_resolution: 480, plan: 'free' };
     setSession(freshGuest);
     localStorage.setItem('wpb_session_data', JSON.stringify(freshGuest));
+    window.dispatchEvent(new CustomEvent('session-updated', { detail: freshGuest }));
     setProfileOpen(false);
     setDrawer(false);
   }
@@ -316,6 +317,13 @@ export default function Header() {
                     </div>
                   </div>
 
+                  <Link
+                    to="/dashboard"
+                    onClick={() => setProfileOpen(false)}
+                    className="mb-2 flex rounded-xl border border-[var(--border)] px-3 py-2 text-sm font-semibold"
+                  >
+                    Creator dashboard
+                  </Link>
                   <Link
                     to="/pricing"
                     onClick={() => setProfileOpen(false)}

@@ -39,6 +39,13 @@ class TestFrontendSEO(unittest.TestCase):
                 self.assertTrue(meta["noindex"])
                 self.assertEqual(meta["canonical"], f"https://ovd.winplaybox.in{path}")
 
+    def test_dashboard_routes_have_private_page_titles(self):
+        paths = ["/dashboard", "/dashboard/billing", "/ovd-admin/billing/voices"]
+        for path, title, meta in zip(paths, ["Creator Dashboard", "Billing", "Voices"], self.get_meta(paths)):
+            self.assertEqual(meta["title"], f"{title} | OVD")
+            self.assertTrue(meta["noindex"])
+            self.assertEqual(meta["canonical"], f"https://ovd.winplaybox.in{path}")
+
     def test_downloader_alias_and_unknown_route_have_distinct_canonical_behavior(self):
         alias, canonical, missing = self.get_meta([
             "/TIKTOK-PHOTO-DOWNLOADER/", "/tiktok-video-downloader", "/missing",

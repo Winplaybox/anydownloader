@@ -322,6 +322,10 @@ def _init_db(force: bool = False) -> None:
                 """, (p["id"], p["name"], p["price_inr"], p["price_usd"], p["max_res"], p["max_duration"], p["credits"],
                       p["voices_tier"], p["captions_tier"], _env_product_id(p["id"]) or p["dodo_product_id"]))
 
+            from backend.services.billing import credit_ledger, plans_catalog
+            plans_catalog.init(conn)
+            credit_ledger.init(conn)
+
             # Backfill usernames for accounts created before usernames existed.
             for row in conn.execute("SELECT id, name, email FROM users WHERE username IS NULL").fetchall():
                 conn.execute("UPDATE users SET username = ? WHERE id = ?",
@@ -559,6 +563,8 @@ def get_guest_session(guest_id: str) -> Optional[Dict[str, Any]]:
 def _user_identity(u: Dict[str, Any]) -> Dict[str, Any]:
     plan = u.get("plan") or "free"
     specs = get_plan(plan) or get_plan("free") or {}
+    from backend.services.billing.entitlements import for_user
+    entitlement = for_user(u, specs)
     return {
         "id": u["id"],
         "user_id": u["id"],
@@ -567,11 +573,12 @@ def _user_identity(u: Dict[str, Any]) -> Dict[str, Any]:
         "name": u.get("name"),
         "avatar": u.get("avatar"),
         "plan": plan,
-        "plan_name": specs.get("name", plan),
+        "plan_name": entitlement["name"],
         "plan_status": u.get("plan_status") or "active",
         "credits": int(u.get("credits") or 0),
-        "max_resolution": specs.get("max_res", 480),
-        "max_duration": specs.get("max_duration", 30),
+        "max_resolution": entitlement["max_res"],
+        "max_duration": entitlement["max_duration"],
+        "entitlement": entitlement,
         "email_verified": bool(u.get("email_verified")),
         "has_password": bool(u.get("password_hash")),
         "authenticated": True,
@@ -584,7 +591,10 @@ def _free_user_daily_topup(conn: sqlite3.Connection, u: Dict[str, Any]) -> None:
     - an expired 24-hour pass falls back to Free;
     - yearly plans receive their monthly credits once per 30 days of the paid year;
     - Free accounts are topped back up to the daily floor."""
+    from backend.services.billing import credit_ledger
     now = time.time()
+    credit_ledger.refresh(conn, u["id"], now)
+    u["credits"] = conn.execute("SELECT credits FROM users WHERE id=?", (u["id"],)).fetchone()["credits"]
     plan = u.get("plan") or "free"
     if plan_kind(plan) == "pass" and u.get("plan_renews_at") and float(u["plan_renews_at"]) < now:
         conn.execute("UPDATE users SET plan = 'free', plan_status = 'expired', updated_at = ? WHERE id = ?", (now, u["id"]))
@@ -628,7 +638,8 @@ def _merge_guest(conn: sqlite3.Connection, user: Dict[str, Any], guest_id: Optio
         conn.execute("UPDATE subscriptions SET entity_type = 'user', entity_id = ? WHERE entity_type = 'guest' AND entity_id = ?",
                      (user["id"], guest_id))
         user["plan"] = g["plan"]
-    extra = max(0, int(g.get("credits") or 0) - (FREE_GUEST_CREDITS if (g.get("plan") or "free") == "free" else 0))
+    from backend.services.billing.plans_catalog import enabled
+    extra = max(0, int(g.get("credits") or 0) - (FREE_GUEST_CREDITS if not enabled() and (g.get("plan") or "free") == "free" else 0))
     if extra > 0:
         _change_balance(conn, "guest", guest_id, -extra, "guest_transfer_out", user["id"], "Moved to account")
         new_bal = _change_balance(conn, "user", user["id"], extra, "guest_transfer", guest_id,
@@ -901,8 +912,14 @@ def deduct_credit_for_job(identity: Dict[str, Any], cost: int = 1, job_id: Optio
             ).fetchone():
                 return True
             label = "Guest video render job" if entity_type == "guest" else "Video render job"
-            return _change_balance(conn, entity_type, entity_id, -int(cost), "job_render_debit", job_id,
-                                   f"{label} {job_id or ''}".strip()) is not None
+            from backend.services.billing import credit_ledger
+            if entity_type == "user":
+                credit_ledger.refresh(conn, entity_id)
+            balance = _change_balance(conn, entity_type, entity_id, -int(cost), "job_render_debit", job_id,
+                                      f"{label} {job_id or ''}".strip())
+            if balance is not None and entity_type == "user":
+                credit_ledger.allocate(conn, entity_id, job_id, int(cost))
+            return balance is not None
     except Exception as e:
         log.error("deduct_credit_for_job error: %s", e)
         return False
@@ -930,6 +947,9 @@ def refund_credit_for_job(identity: Dict[str, Any], amount: int = 1, job_id: Opt
                 ).fetchone():
                     return False
                 amount = min(int(amount), int(debit["cost"]))
+            if entity_type == "user":
+                from backend.services.billing import credit_ledger
+                amount = credit_ledger.release(conn, entity_id, job_id, int(amount))
             return _change_balance(conn, entity_type, entity_id, int(amount), "job_refund", job_id, reason) is not None
     except Exception as e:
         log.error("refund_credit_for_job error: %s", e)

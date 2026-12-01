@@ -50,6 +50,24 @@ async def checkout_handler(request: Request) -> Response:
     currency = body.get("currency") or request.query_params.get("currency") or "INR"
 
     try:
+        if isinstance(plan_id, str) and plan_id.startswith("v2_"):
+            from backend.services.billing import checkout
+            try:
+                session = await checkout.create(plan_id, str(currency).upper(), identity, return_url,
+                                                offer_version=body.get("offer_version"))
+            except checkout.OfferChanged as e:
+                return JSONResponse({"ok": False, "error": str(e)}, status_code=409)
+            return JSONResponse(session, headers={"Cache-Control": "no-store"})
+        if identity.get("authenticated") and isinstance(plan_id, str):
+            legacy_plan = auth_service.get_plan(plan_id) or auth_service.get_plan(plan_id.lower().replace("_", ""))
+            if legacy_plan and auth_service.plan_kind(legacy_plan["id"]) == "subscription":
+                with auth_service._connect() as conn:
+                    existing = conn.execute("""SELECT 1 FROM ovd_checkout_intents i
+                        JOIN subscriptions s ON s.subscription_id=i.subscription_id
+                        WHERE i.user_id=? AND s.status NOT IN ('cancelled','expired','failed')""",
+                        (identity["user_id"],)).fetchone()
+                if existing:
+                    raise ValueError("Manage or cancel your existing subscription before starting another.")
         session = await dodo_service.create_checkout_session(
             plan_id=plan_id,
             identity=identity,

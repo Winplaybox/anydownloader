@@ -175,7 +175,8 @@ def _loudnorm_measure(inputs: List[str], graph: str, label: str, duration: float
 
 
 def render(*, src_path: str, src: Dict[str, Any], out_path: str, ass_path: Optional[str], vo_path: Optional[str],
-           mode: str, fmt: str, duration: float, target_res: int = 480, progress: Optional[Callable[[float], None]] = None) -> Dict[str, Any]:
+           mode: str, fmt: str, duration: float, target_res: int = 480,
+           progress: Optional[Callable[[float], None]] = None, watermark: bool = False) -> Dict[str, Any]:
     out_w, out_h = output_size(src["width"], src["height"], fmt, target_res=target_res)
     has_vo = bool(vo_path and os.path.exists(vo_path))
     inputs = [src_path] + ([vo_path] if has_vo else [])
@@ -190,6 +191,8 @@ def render(*, src_path: str, src: Dict[str, Any], out_path: str, ass_path: Optio
     v_graph = _video_chain(src, out_w, out_h, fmt)
     if ass_path:
         v_graph += f",ass='{_filter_path(ass_path)}':fontsdir='{_filter_path(FONTS_DIR)}'"
+    if watermark:
+        v_graph += ",drawtext=text='OVD Trial':fontsize=h/30:fontcolor=white:box=1:boxcolor=black@0.65:boxborderw=8:x=w-tw-w/25:y=h-th-h/22"
     v_graph += ",format=yuv420p[v]"
     graph = f"{v_graph};{a_graph};{a_label}{ln},aresample=48000[a]"
 
