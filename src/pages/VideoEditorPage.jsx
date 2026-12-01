@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import UserAccountBar from '../components/UserAccountBar';
 import PricingModal from '../components/PricingModal';
+import useSessionRevision from '../components/billing/useSessionRevision.js';
 
 const BACKEND_BASE = typeof window !== 'undefined' && window.location.hostname === 'localhost'
   ? 'http://localhost:8000'
@@ -135,6 +136,7 @@ export default function VideoEditorPage() {
   });
   const [resolution, setResolution] = useState(480);
   const [session, setSession] = useState(null);
+  const sessionRevision = useSessionRevision();
   const [showPricingModal, setShowPricingModal] = useState(false);
 
   const [uploadPct, setUploadPct] = useState(0);
@@ -145,29 +147,22 @@ export default function VideoEditorPage() {
   const audioRef = useRef(null);
   const inputRef = useRef(null);
 
-  // ---- load options, session + resume an unfinished job ----------------------------------------
   useEffect(() => {
-    apiJson('/options').then((d) => { setOpts(d); setQuota(d.quota); }).catch((e) => setOptsError(e.message));
+    const controller = new AbortController();
+    apiJson('/options', { signal: controller.signal }).then(d => {
+      if (controller.signal.aborted) return;
+      const identity = d.identity;
+      if (identity?.guest_id) localStorage.setItem('wpb_guest_id', identity.guest_id);
+      setSession(identity);
+      setResolution(identity?.max_resolution || 480);
+      setOpts(d);
+      setQuota(d.quota);
+      setOptsError('');
+    }).catch(e => { if (!controller.signal.aborted) setOptsError(e.message); });
+    return () => controller.abort();
+  }, [sessionRevision]);
 
-    const token = localStorage.getItem('wpb_token');
-    const guestId = localStorage.getItem('wpb_guest_id');
-    const headers = {};
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-    if (guestId) headers['x-guest-id'] = guestId;
-
-    fetch(`${BACKEND_BASE}/api/auth/session`, { credentials: 'include', headers })
-      .then((r) => r.json())
-      .then((d) => {
-        const iden = d.identity || d.session;
-        if (d.ok && iden) {
-          setSession(iden);
-          if (iden.guest_id) localStorage.setItem('wpb_guest_id', iden.guest_id);
-          const maxR = iden.max_resolution || 480;
-          setResolution(maxR <= 480 ? 480 : maxR);
-        }
-      })
-      .catch(console.error);
-
+  useEffect(() => {
     const saved = typeof window !== 'undefined' ? localStorage.getItem(JOB_KEY) : null;
     if (saved) apiJson(`/jobs/${saved}`).then((d) => setJob(d.job)).catch(() => localStorage.removeItem(JOB_KEY));
   }, []);
@@ -689,6 +684,8 @@ export default function VideoEditorPage() {
               <div className="flex-1 text-xs text-[var(--text-muted)]">
                 {submitError ? (
                   <span className="text-[var(--negative)] font-semibold flex items-center gap-1.5"><AlertCircle className="w-4 h-4" />{submitError}</span>
+                ) : !session || modern && !currentQuote ? (
+                  'Checking render access…'
                 ) : !quote.resAllowed ? (
                   <span className="text-amber-400 font-semibold flex items-center gap-1.5">
                     <Crown className="w-4 h-4 text-amber-400 shrink-0" />
@@ -708,7 +705,7 @@ export default function VideoEditorPage() {
                 )}
               </div>
 
-              {!quote.canAfford || !quote.resAllowed ? (
+              {session && (!modern || currentQuote) && (!quote.canAfford || !quote.resAllowed) ? (
                 <button
                   type="button"
                   onClick={() => setShowPricingModal(true)}
