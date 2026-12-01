@@ -11,6 +11,7 @@ from starlette.testclient import TestClient
 
 from backend.main import app
 from backend import routes_editor
+from backend.services.llm_router import LLMError
 from backend.services.video_editor import captions, options, pipeline, planner
 
 ORIGIN = {"Origin": "https://ovd.winplaybox.in"}
@@ -101,6 +102,22 @@ class TestPlanner(unittest.TestCase):
         out = planner.validate_metadata({"description": "Hello"}, links)
         self.assertIn("https://bit.ly/m/DhrusaVlogs", out["description"])
 
+
+class TestPlannerFallback(unittest.IsolatedAsyncioTestCase):
+    async def test_all_providers_fail_and_script_fallback_returns_a_plan(self):
+        with patch.object(planner.llm_router, "complete_json_vision", side_effect=LLMError("all providers failed")):
+            plan = await planner.plan_script(frames=[], frame_times=[], brief="Studio lighting", channel="",
+                lang="en-us", caption_script="native", duration=15, transcript="", mode="ai_replace",
+                user_script="Set the light to one side.")
+        self.assertEqual(plan["llm"], "fallback:script_builder")
+        self.assertIn("Set the light to one side", plan["lines"][0]["tts"])
+
+    async def test_all_providers_fail_and_metadata_fallback_returns_a_plan(self):
+        with patch.object(planner.llm_router, "complete_json", side_effect=LLMError("all providers failed")):
+            plan = await planner.plan_metadata(brief="Studio lighting", channel="", lang="en-us",
+                summary="", script_text="", duration=15)
+        self.assertEqual(plan["llm"], "fallback:metadata_builder")
+        self.assertEqual(plan["titles"][0], "Studio lighting #shorts")
 
 class TestOptions(unittest.TestCase):
     def test_every_language_has_a_voice(self):

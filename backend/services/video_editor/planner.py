@@ -10,15 +10,18 @@ never break the render.
 """
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any, Dict, List, Optional
 
 try:
-    from backend.services.llm_router import LLMError, llm_router
+    from backend.services.llm_router import LLMResult, llm_router
 except (ModuleNotFoundError, ImportError):  # pragma: no cover
-    from services.llm_router import LLMError, llm_router  # type: ignore
+    from services.llm_router import LLMResult, llm_router  # type: ignore
 
 from .options import LANG_BY_ID
+
+log = logging.getLogger(__name__)
 
 URL_RE = re.compile(r"https?://[^\s<>\"')\]]+", re.I)
 TAGS_MAX = 500

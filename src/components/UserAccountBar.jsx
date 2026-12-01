@@ -20,10 +20,11 @@ function GoogleGIcon({ className = 'w-3.5 h-3.5' }) {
 export default function UserAccountBar({ session, onSessionUpdate }) {
   const navigate = useNavigate();
   const isAuthenticated = session?.authenticated && !session?.is_guest;
-  const plan = session?.plan || 'free';
-  const planName = session?.plan_name || (plan === 'free' ? 'Free Trial (480p SD)' : plan.toUpperCase());
-  const credits = session?.credits ?? 2;
-  const maxRes = session?.max_resolution ?? 480;
+  const entitlement = session?.entitlement;
+  const plan = entitlement?.id || session?.plan || 'free';
+  const planName = entitlement?.name || session?.plan_name || (plan === 'free' ? 'Free Trial (480p SD)' : plan.toUpperCase());
+  const credits = entitlement?.unlimited ? 'Unlimited' : (session?.credits ?? 2);
+  const maxRes = entitlement?.max_res ?? session?.max_resolution ?? 480;
   const isPaid = plan !== 'free';
 
   async function handleLogout() {
