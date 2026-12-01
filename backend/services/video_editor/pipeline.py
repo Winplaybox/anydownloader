@@ -55,6 +55,10 @@ class JobError(Exception):
     """User-facing failure (message is safe to show)."""
 
 
+class VoiceoverTooLong(JobError):
+    pass
+
+
 # --------------------------------------------------------------------------- #
 # Job state on disk
 # --------------------------------------------------------------------------- #
@@ -242,7 +246,7 @@ async def build_voiceover(lines: List[Dict[str, Any]], voice: str, lang: str, du
         starts.pop(drop)
         placed = _place(segs, starts, 0.18, pack=True)
     if placed and placed[-1]["end"] > duration:
-        raise JobError("The voiceover is longer than the video. Try a shorter script.")
+        raise VoiceoverTooLong("The voiceover is longer than the video. Try a shorter script.")
 
     track = np.zeros(int((duration + 0.1) * tts.SR), dtype=np.float32)
     for s, p in zip(segs, placed):
@@ -410,15 +414,22 @@ async def _process(job: Dict[str, Any], src_path: str) -> None:
     spoken_lines: List[Dict[str, Any]] = []
     vo_meta: Dict[str, Any] = {}
     voiceover_skipped = mode in ("ai_mix", "ai_replace") and not plan["lines"]
+    if mode in ("ai_mix", "ai_replace") and not voiceover_skipped:
+        _stage(job, "voiceover", 35)
+        target = os.path.join(d, "voiceover.wav")
+        try:
+            vo_meta = await build_voiceover(plan["lines"], s["voice"], lang, duration, target)
+        except VoiceoverTooLong:
+            if plan["llm"] != planner.FALLBACK_SCRIPT_SOURCE or duration > planner.MIN_FALLBACK_VOICEOVER_SECONDS:
+                raise
+            voiceover_skipped = True
+        else:
+            vo_path = target
+            spoken_lines = vo_meta["lines"]
+            if vo_meta.get("dropped"):
+                job["warnings"].append(f"{vo_meta['dropped']} script line(s) were dropped to fit the video length.")
     if voiceover_skipped:
         job["warnings"].append("Voiceover was skipped because the clip is too short for fallback narration.")
-    elif mode in ("ai_mix", "ai_replace"):
-        _stage(job, "voiceover", 35)
-        vo_path = os.path.join(d, "voiceover.wav")
-        vo_meta = await build_voiceover(plan["lines"], s["voice"], lang, duration, vo_path)
-        spoken_lines = vo_meta["lines"]
-        if vo_meta.get("dropped"):
-            job["warnings"].append(f"{vo_meta['dropped']} script line(s) were dropped to fit the video length.")
 
     # 5. captions -------------------------------------------------------------------
     _stage(job, "captions", 55)

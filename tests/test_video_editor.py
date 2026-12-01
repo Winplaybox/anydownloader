@@ -157,6 +157,20 @@ class TestPlannerFallback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(spoken[:len(quotes)], quotes)
         self.assertEqual(" ".join(spoken), script)
 
+    async def test_custom_fallback_synthesizes_both_lines_of_short_clip(self):
+        import numpy as np
+
+        with patch.object(planner.llm_router, "complete_json_vision", side_effect=LLMError("all providers failed")):
+            plan = await planner.plan_script(frames=[], frame_times=[], brief="", channel="", lang="en-us",
+                caption_script="native", duration=4, transcript="", mode="ai_mix", user_script="Go! Turn left.")
+        with tempfile.TemporaryDirectory() as work_dir, patch.object(
+                pipeline.tts, "speak", return_value=(np.zeros(pipeline.tts.SR // 2), "test")) as speak:
+            voiceover = await pipeline.build_voiceover(plan["lines"], "voice", "en-us", 4,
+                                                      os.path.join(work_dir, "voiceover.wav"))
+        self.assertEqual([call.args[0] for call in speak.await_args_list], ["Go!", "Turn left."])
+        self.assertEqual([line["tts"] for line in voiceover["lines"]], ["Go!", "Turn left."])
+        self.assertEqual(voiceover["dropped"], 0)
+
     async def test_all_providers_fail_and_metadata_fallback_returns_a_plan(self):
         with patch.object(planner.llm_router, "complete_json", side_effect=LLMError("all providers failed")):
             plan = await planner.plan_metadata(brief="Studio lighting", channel="", lang="en-us",

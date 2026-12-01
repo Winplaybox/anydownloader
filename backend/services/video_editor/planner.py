@@ -183,7 +183,7 @@ def _fallback_script(*, brief: str, channel: str, lang: str, caption_script: str
     lines = []
     cur_t = 0.5
     for s in raw_sentences:
-        if cur_t >= duration - 2.0:
+        if not custom_script and cur_t >= duration - 2.0:
             break
         word_count = max(1, len(s.split()))
         line_dur = max(1.5, min(4.5, word_count / wps))
