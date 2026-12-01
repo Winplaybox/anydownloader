@@ -159,14 +159,18 @@ def test_monthly_expiry_matches_provider_billing_date(account, lifecycle_first):
     from datetime import datetime, timezone
 
     ref = intent(account, "v2_mini_monthly")
-    boundary = int(time.time()) + 20 * 86400
+    payment_at = int(time.time()) - 60
+    boundary = payment_at + 20 * 86400
     billing_date = datetime.fromtimestamp(boundary, timezone.utc).isoformat()
     paid = event(ref, "monthly", subscription_id="sub_live", total_amount=4900, currency="INR")
+    paid["timestamp"] = datetime.fromtimestamp(payment_at, timezone.utc).isoformat()
     lifecycle = event(ref, None, "subscription.active", subscription_id="sub_live", next_billing_date=billing_date)
+    lifecycle["timestamp"] = datetime.fromtimestamp(payment_at + 30, timezone.utc).isoformat()
     for update in (lifecycle, paid) if lifecycle_first else (paid, lifecycle):
         assert checkout.apply(update)["ok"]
     with auth._connect(immediate=True) as conn:
-        assert conn.execute("SELECT ends_at FROM ovd_credit_lots WHERE id='monthly:0'").fetchone()[0] == boundary
+        lot = conn.execute("SELECT starts_at, ends_at FROM ovd_credit_lots WHERE id='monthly:0'").fetchone()
+        assert tuple(lot) == (payment_at, boundary)
         credit_ledger.refresh(conn, account["user_id"], boundary)
     assert balance() == 0
 

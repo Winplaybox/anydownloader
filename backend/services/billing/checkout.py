@@ -131,9 +131,12 @@ def apply(event, mock=False):
                     row = conn.execute("SELECT next_billing_at FROM subscriptions WHERE subscription_id=?", (sub,)).fetchone()
                     next_billing_at = row["next_billing_at"]
             period_start = None
-            if not mock and offer["cadence"] == "monthly" and (intent["initial_payment"] or charge_type == "renewal"):
-                period_start = (_iso_to_epoch(data.get("previous_billing_date"))
-                                or credit_ledger.monthly_renewal_start(conn, sub))
+            if not mock and offer["cadence"] == "monthly":
+                if intent["initial_payment"] or charge_type == "renewal":
+                    period_start = (_iso_to_epoch(data.get("previous_billing_date"))
+                                    or credit_ledger.monthly_renewal_start(conn, sub))
+                else:
+                    period_start = event_at
             conn.execute("""UPDATE ovd_checkout_intents SET initial_payment=COALESCE(initial_payment,?),
                 subscription_id=COALESCE(subscription_id,?), provider_customer=COALESCE(provider_customer,?)
                 WHERE id=?""", (payment, sub or None, (data.get("customer") or {}).get("customer_id"), intent["id"]))
