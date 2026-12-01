@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, NavLink, useParams } from 'react-router-dom';
 import Catalogue from '../../components/billing/Catalogue.jsx';
+import useSessionRevision from '../../components/billing/useSessionRevision.js';
 import { amount, billingRequest, button, card, date, secondary } from '../../components/billing/api.js';
 import { BACKEND_BASE } from '../../utils/resolveMedia.js';
 
@@ -33,6 +34,10 @@ function Renders({ rows }) {
 }
 
 export default function DashboardPage() {
+  return <DashboardSession key={useSessionRevision()} />;
+}
+
+function DashboardSession() {
   const { section = 'overview' } = useParams();
   const [state, setState] = useState({ section: null });
   const [message, setMessage] = useState('');
